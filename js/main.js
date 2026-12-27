@@ -76,8 +76,8 @@ function registerPortraitTouch(rx, ry, worldX, worldY) {
     petalMat.uniforms.uTouchOrigin.value[slot].set(rx, ry);
     petalMat.uniforms.uTouchTime.value[slot] = 0;
   }
-  spawnPatchButterflies(worldX, worldY, 0.30, 64);
-  spawnSparkleBurst(worldX, worldY, 0.45, 68, 2.9);
+  spawnPatchButterflies(worldX, worldY, 0.30, 72);
+  spawnSparkleBurst(worldX, worldY, 0.45, 72, 2.3);
 }
 
 // Exact heart curve
@@ -192,8 +192,9 @@ const skyMat = new THREE.ShaderMaterial({
       float h = clamp(d.y * 0.5 + 0.5, 0.0, 1.0);
       vec3 col = mix(uColorBot, uColorMid, smoothstep(0.15, 0.55, h));
       col = mix(col, uColorTop, smoothstep(0.55, 0.96, h));
-      float neb = sin(d.x * 4.5 + uTime * 0.04) * cos(d.z * 3.8 - uTime * 0.03);
-      col += vec3(0.08, 0.02, 0.14) * smoothstep(0.1, 0.9, neb * 0.5 + 0.5) * smoothstep(0.25, 0.75, h);
+    // Smooth symmetrical violet-indigo starry night backdrop (no dark half-split!)
+    float neb = 0.5 + 0.5 * sin(d.x * 2.4 + uTime * 0.03) * cos(d.z * 2.2 - uTime * 0.025);
+    col += vec3(0.045, 0.015, 0.085) * smoothstep(0.15, 0.95, neb) * smoothstep(0.2, 0.8, h);
       gl_FragColor = vec4(col, 1.0);
     }
   `,
@@ -822,30 +823,29 @@ for (let i = 0; i < PATCH_BFLY_MAX; i++) {
   });
 }
 
-function spawnPatchButterflies(wx, wy, wz, count = 64) {
+function spawnPatchButterflies(wx, wy, wz, count = 72) {
   for (let n = 0; n < count; n++) {
     const b = patchButterflies[patchBflyCursor % PATCH_BFLY_MAX];
     patchBflyCursor++;
     b.active = true;
-    // Slight chain-reaction stagger outward from the exact touch point!
     const sa = Math.random() * Math.PI * 2;
-    const sr = Math.pow(Math.random(), 0.72) * 2.9;
-    b.delay = sr * 0.13 + Math.random() * 0.08;
+    const sr = Math.pow(Math.random(), 0.75) * 2.1;
+    b.delay = sr * 0.07 + Math.random() * 0.06;
     b.age = 0;
-    b.dur = 2.65 + Math.random() * 0.85;
+    b.dur = 2.65 + Math.random() * 0.75;
     b.ox = wx + Math.cos(sa) * sr;
-    b.oy = wy + Math.sin(sa) * sr * 0.86;
+    b.oy = wy + Math.sin(sa) * sr * 0.90;
     b.oz = wz + (Math.random() - 0.5) * 0.35;
-    // Flee outward broadly like a startled horde of butterflies!
-    const outAng = sa + (Math.random() - 0.5) * 0.85;
-    const outDist = 2.4 + Math.random() * 4.4;
-    b.dx = Math.cos(outAng) * outDist;
-    b.dy = Math.sin(outAng) * outDist * 0.88 + (Math.random() - 0.2) * 1.1;
-    b.dz = 0.7 + Math.random() * 2.6;
+    // Stay right inside the viewport swirling like a magical startled horde!
+    const outAng = sa + (Math.random() - 0.5) * 1.15;
+    const outDist = 0.9 + Math.random() * 2.6;
+    b.dx = Math.cos(outAng) * outDist * 1.25;
+    b.dy = Math.sin(outAng) * outDist * 0.92 + (Math.random() - 0.4) * 0.8;
+    b.dz = 0.45 + Math.random() * 1.85;
     b.swirlSign = Math.random() < 0.5 ? 1 : -1;
     b.flapSpeed = 16 + Math.random() * 12;
     b.flapPhase = Math.random() * Math.PI * 2;
-    b.baseScale = 0.30 + Math.random() * 0.42;
+    b.baseScale = 0.28 + Math.random() * 0.38;
     b.root.visible = false;
   }
 }
@@ -942,46 +942,16 @@ const portraitMat = new THREE.ShaderMaterial({
   },
   vertexShader: `
     uniform float uTime;
-    uniform vec2 uTouchOrigin[3];
-    uniform float uTouchTime[3];
     varying vec2 vUv;
     varying vec2 vLocal;
-    varying float vPatchGlow;
-
-    // Chain-reaction swarm envelope: fast startle -> airy flutter hold -> gentle return
-    float swarmEnvelope(float t) {
-      if (t < 0.0 || t >= 2.75) return 0.0;
-      if (t < 0.42) {
-        float k = 1.0 - t / 0.42;
-        return 1.0 - k * k * k;
-      }
-      if (t < 1.25) return 1.0;
-      float r = clamp((t - 1.25) / 1.50, 0.0, 1.0);
-      float m = -2.0 * r + 2.0;
-      return 1.0 - (r < 0.5 ? 4.0 * r * r * r : 1.0 - (m * m * m) / 2.0);
-    }
 
     void main() {
       vUv = uv;
       vLocal = position.xy;
       vec3 pos = position;
+      // Gentle living wave ONLY — NO radial cone crease on touch!
       pos.z += sin(uTime * 0.85 + pos.x * 0.72) * 0.08 + cos(uTime * 0.65 + pos.y * 0.85) * 0.06;
       pos.y += sin(uTime * 0.62) * 0.025;
-
-      float totalGlow = 0.0;
-      for (int i = 0; i < 3; i++) {
-        float tt = uTouchTime[i];
-        if (tt < 4.0) {
-          float rd = length(position.xy - uTouchOrigin[i]);
-          // Startle wave propagates outward quickly from exact touch point!
-          float env = swarmEnvelope(tt - rd * 0.14);
-          float reach = 1.0 - smoothstep(1.8, 5.2, rd);
-          float lift = env * reach;
-          pos.z += lift * 0.42;
-          totalGlow = max(totalGlow, lift);
-        }
-      }
-      vPatchGlow = totalGlow;
       gl_Position = projectionMatrix * modelViewMatrix * vec4(pos, 1.0);
     }
   `,
@@ -995,18 +965,15 @@ const portraitMat = new THREE.ShaderMaterial({
     uniform float uTouchTime[3];
     varying vec2 vUv;
     varying vec2 vLocal;
-    varying float vPatchGlow;
 
-    float swarmEnvelope(float t) {
-      if (t < 0.0 || t >= 2.75) return 0.0;
-      if (t < 0.42) {
-        float k = 1.0 - t / 0.42;
-        return 1.0 - k * k * k;
+    // Fast clean dissolve (0 -> 0.28s) -> pure starry sky while butterflies swirl (0.28 -> 1.55s) -> smooth reform (1.55 -> 2.85s)
+    float portraitDissolve(float t) {
+      if (t < 0.0 || t >= 2.85) return 0.0;
+      if (t < 0.28) {
+        return smoothstep(0.0, 0.28, t);
       }
-      if (t < 1.25) return 1.0;
-      float r = clamp((t - 1.25) / 1.50, 0.0, 1.0);
-      float m = -2.0 * r + 2.0;
-      return 1.0 - (r < 0.5 ? 4.0 * r * r * r : 1.0 - (m * m * m) / 2.0);
+      if (t < 1.55) return 1.0;
+      return 1.0 - smoothstep(1.55, 2.85, t);
     }
 
     void main() {
@@ -1020,30 +987,26 @@ const portraitMat = new THREE.ShaderMaterial({
       float waveEdge = uReveal * 1.15 - 0.12;
       float revealAlpha = 1.0 - smoothstep(waveEdge - 0.22, waveEdge + 0.12, dist);
 
-      // Wide organic chain-reaction scatter: dissolves outward from the touch point as butterflies lift off,
-      // leaving starry night sky behind them while outer stragglers linger and reform organically!
+      // Clean complete scatter: touching her face dissolves 100% of her face, hair & shoulders
+      // cleanly to ZERO (no ghost face left behind!) while particles burst into flapping butterflies!
       float keepAlpha = 1.0;
-      float rimGlow = 0.0;
       for (int i = 0; i < 3; i++) {
         float tt = uTouchTime[i];
-        if (tt < 4.0) {
+        if (tt < 3.6) {
           vec2 d = vLocal - uTouchOrigin[i];
           float rd = length(d);
-          float ang = atan(d.y, d.x);
-          float wobble = 0.30 * sin(ang * 5.0 + tt * 1.8) + 0.20 * cos(ang * 9.0 - tt * 1.3);
-          float localT = tt - max(0.0, rd + wobble) * 0.14;
-          float env = swarmEnvelope(localT);
-          // Broad reach: touching her face startles everything around it (~4.6-unit radius),
-          // touching a far corner lets the opposite side stay calmly poised!
-          float reach = 1.0 - smoothstep(1.9, 4.9, rd + wobble * 0.6);
-          keepAlpha *= (1.0 - env * reach * 0.98);
-          float edge = env * (1.0 - env) * 4.0 * reach;
-          rimGlow = max(rimGlow, edge);
+          float ang = rd > 0.001 ? atan(d.y, d.x) : 0.0;
+          float wobble = 0.24 * sin(ang * 5.0 + tt * 1.5) + 0.16 * cos(ang * 8.0 - tt * 1.2);
+          float localT = tt - max(0.0, rd * 0.065);
+          float env = portraitDissolve(localT);
+          // Broad reach: touching center of her face dissolves ALL of her portrait to 0.0!
+          float reach = 1.0 - smoothstep(3.8, 6.2, rd + wobble * 0.6);
+          keepAlpha *= (1.0 - env * reach);
         }
       }
 
       float shimmer = 0.96 + 0.05 * sin(uTime * 1.4 + vLocal.x * 2.1 + vLocal.y * 1.7);
-      vec3 col = tex.rgb * shimmer + vec3(0.32, 0.16, 0.38) * (rimGlow * 0.38 + vPatchGlow * 0.10);
+      vec3 col = tex.rgb * shimmer;
       float alpha = tex.a * revealAlpha * keepAlpha * uOpacity;
       if (alpha < 0.005) discard;
       gl_FragColor = vec4(col, alpha);
@@ -1186,17 +1149,17 @@ async function loadPetalParticles() {
         return t < 0.5 ? 4.0 * t * t * t : 1.0 - (k * k * k) / 2.0;
       }
 
-      // Startled butterfly swarm envelope: quick scatter -> airy hover -> staggered landing back!
+      // Startled butterfly swarm envelope: quick scatter -> airy hover across screen -> staggered landing back!
       float swarmEnvelope(float t, float returnJitter) {
-        float endT = 2.75 + returnJitter;
+        float endT = 2.85 + returnJitter;
         if (t < 0.0 || t >= endT) return 0.0;
-        if (t < 0.42) {
-          float k = 1.0 - t / 0.42;
+        if (t < 0.48) {
+          float k = 1.0 - t / 0.48;
           return 1.0 - k * k * k;
         }
-        float holdEnd = 1.15 + returnJitter * 0.4;
+        float holdEnd = 1.28 + returnJitter * 0.35;
         if (t < holdEnd) return 1.0;
-        float r = clamp((t - holdEnd) / max(0.6, endT - holdEnd), 0.0, 1.0);
+        float r = clamp((t - holdEnd) / max(0.65, endT - holdEnd), 0.0, 1.0);
         float m = -2.0 * r + 2.0;
         return 1.0 - (r < 0.5 ? 4.0 * r * r * r : 1.0 - (m * m * m) / 2.0);
       }
@@ -1227,66 +1190,64 @@ async function loadPetalParticles() {
         }
 
         // CHAIN-REACTION BUTTERFLY HORDE SCATTER!
-        // Inner particles right where you touch startle FIRST; the wave ripples outward across
-        // everything around it like startling a resting horde of butterflies, hovering briefly,
-        // then fluttering organically back together into her portrait!
+        // Scatters ALL of her face, hair, hibiscus & shoulders into a lush swirling cloud of butterflies
+        // right across the viewport (stays on screen so it looks like a living horde!), hovers briefly,
+        // then glides gracefully back together into her exact portrait!
         float totalScatter = 0.0;
         vec3 scatterOffset = vec3(0.0);
-        float rJitter = fract(aSeed * 7.7) * 0.42;
+        float rJitter = fract(aSeed * 7.7) * 0.38;
         for (int i = 0; i < 3; i++) {
           float tt = uTouchTime[i];
-          if (tt < 4.0) {
+          if (tt < 3.6) {
             vec2 fromTouch = position.xy - uTouchOrigin[i];
             float rd = length(fromTouch);
-            float patchAng = atan(fromTouch.y, fromTouch.x);
-            float wobble = 0.30 * sin(patchAng * 5.0 + tt * 1.8) + 0.20 * cos(patchAng * 9.0 - tt * 1.3);
-            // Chain-reaction startle delay moving outward from exact touch point
-            float localT = tt - max(0.0, rd + wobble) * 0.14;
+            float patchAng = rd > 0.001 ? atan(fromTouch.y, fromTouch.x) : 0.0;
+            float wobble = 0.24 * sin(patchAng * 5.0 + tt * 1.5) + 0.16 * cos(patchAng * 8.0 - tt * 1.2);
+            // Snappy chain-reaction sweep outward from the exact touched point
+            float localT = tt - max(0.0, rd * 0.065);
             float env = swarmEnvelope(localT, rJitter);
-            // Wide reach: touching the middle of her face scatters ALL of her face & surrounding hair!
-            float reach = 1.0 - smoothstep(1.9, 5.1, rd + wobble * 0.6);
+            // Broad full-portrait reach when touching her face
+            float reach = 1.0 - smoothstep(3.8, 6.4, rd + wobble * 0.6);
             float sEnv = env * reach;
             if (sEnv > 0.001) {
               vec2 outDir = rd > 0.04 ? normalize(fromTouch) : vec2(cos(aSeed * 6.283), sin(aSeed * 6.283));
-              // Playful wild butterfly scatter curves + gentle fluttering hover
-              float sAng = (aSeed - 0.5) * 2.15 + sin(tt * 2.8 + aSeed * 14.0) * 0.42;
+              // Organic playful swirling scatter — fills the whole screen instead of shooting off edges!
+              float sAng = (aSeed - 0.5) * 3.1 + sin(tt * 2.5 + aSeed * 14.0) * 0.55;
               float sc = cos(sAng);
               float ss = sin(sAng);
               vec2 swirlDir = vec2(outDir.x * sc - outDir.y * ss, outDir.x * ss + outDir.y * sc);
-              // Inner startled butterflies fly farthest & fastest outward!
-              float radialPush = mix(2.2, 5.6, 1.0 - clamp(rd / 5.0, 0.0, 1.0));
-              float dist = sEnv * radialPush * (0.65 + fract(aSeed * 7.3) * 0.85);
-              scatterOffset.xy += swirlDir * dist;
-              scatterOffset.x += sin(uTime * (4.6 + aSeed * 5.5) + aSeed * 19.0) * 0.28 * sEnv;
-              scatterOffset.y += cos(uTime * (4.1 + aSeed * 6.2) + aSeed * 23.0) * 0.30 * sEnv + 0.36 * sEnv;
-              scatterOffset.z += sEnv * (1.2 + fract(aSeed * 11.7) * 2.8);
+              // Balanced distance (0.5 .. 3.4 units) keeps butterflies dancing vividly right over center & sides!
+              float radialPush = mix(0.65, 3.25, fract(aSeed * 13.7));
+              scatterOffset.xy += swirlDir * (sEnv * radialPush * vec2(1.28, 0.92));
+              scatterOffset.x += sin(uTime * (4.2 + aSeed * 5.0) + aSeed * 19.0) * 0.26 * sEnv;
+              scatterOffset.y += cos(uTime * (3.8 + aSeed * 5.6) + aSeed * 23.0) * 0.28 * sEnv;
+              scatterOffset.z += sEnv * ((fract(aSeed * 11.7) - 0.25) * 2.6);
               totalScatter = max(totalScatter, sEnv);
             }
           }
         }
         pos += scatterOffset;
 
-        // Delicate face-layer flowers stay softly woven across her face at rest
-        // and bloom to 100% vivid fullness the instant they take flight!
+        // Face blossoms pop straight to 100% vivid fullness the instant they take flight!
         float faceSettle = (aLayer > 0.5 && aLayer < 1.5)
-          ? mix(mix(1.0, 0.34, smoothstep(0.60, 0.96, p)), 1.0, smoothstep(0.0, 0.14, totalScatter))
+          ? mix(mix(1.0, 0.34, smoothstep(0.60, 0.96, p)), 1.0, smoothstep(0.0, 0.06, totalScatter))
           : 1.0;
 
-        // Morph ~68% of startled airborne particles into live flapping butterfly silhouettes!
-        float chosenKind = (totalScatter > 0.08 && fract(aSeed * 17.3) < 0.68) ? 3.0 : aKind;
+        // Morph ~72% of startled airborne particles into live flapping butterfly silhouettes!
+        float chosenKind = (totalScatter > 0.05 && fract(aSeed * 17.3) < 0.72) ? 3.0 : aKind;
         float isBfly = step(2.5, chosenKind);
-        vFlap = mix(1.0, 0.30 + 0.70 * abs(sin(uTime * (13.0 + aSeed * 11.0) + aSeed * 25.0)), isBfly * smoothstep(0.04, 0.25, totalScatter));
+        vFlap = mix(1.0, 0.28 + 0.72 * abs(sin(uTime * (13.0 + aSeed * 11.0) + aSeed * 25.0)), isBfly * smoothstep(0.03, 0.22, totalScatter));
 
         vSparkle = 0.92 + 0.16 * sin(uTime * (2.0 + aSeed * 4.5) + aSeed * 36.0) + totalScatter * 0.30;
-        vColor = aColor * (0.94 + totalScatter * 0.26);
+        vColor = aColor * (0.94 + totalScatter * 0.28);
         vAlpha = aAlpha * faceSettle;
         vKind = chosenKind;
         vAngle = aRot + uTime * (isBfly > 0.5 ? sin(uTime * 2.6 + aSeed * 10.0) * 0.6 : (0.14 - 0.28 * fract(aSeed * 3.7))) + totalScatter * 2.8 * (aSeed - 0.5);
 
         vec4 mv = modelViewMatrix * vec4(pos, 1.0);
-        float sizeBoost = 1.0 + totalScatter * (isBfly > 0.5 ? 1.48 : 0.55);
+        float sizeBoost = 1.0 + totalScatter * (isBfly > 0.5 ? 1.55 : 0.62);
         float worldSize = aSize * (1.28 - 0.12 * floatMask + swirl * 0.45) * sizeBoost;
-        gl_PointSize = clamp(worldSize * 620.0 * uPixelRatio / max(1.2, -mv.z), 2.0, 40.0);
+        gl_PointSize = clamp(worldSize * 620.0 * uPixelRatio / max(1.2, -mv.z), 2.0, 42.0);
         gl_Position = projectionMatrix * mv;
       }
     `,
@@ -1833,7 +1794,7 @@ function updateScene(t, elapsed, dt) {
     bloomPass.strength = lerp(0.32, 0.16, smooth(9.6, 13.0, t)) + sAmt * 0.10;
   }
 
-  auraMat.opacity = smooth(9.0, 12.8, t) * (0.40 + 0.08 * Math.sin(elapsed * 0.8)) * (1 - sAmt * 0.35);
+  auraMat.opacity = smooth(9.0, 12.8, t) * (0.38 + 0.07 * Math.sin(elapsed * 0.8)) * (1 - sAmt * 1.4);
 
   portraitGroup.rotation.y = pointer.x * 0.095;
   portraitGroup.rotation.x = -pointer.y * 0.055;
@@ -1918,6 +1879,11 @@ window.__ANGELINA__ = {
   scatter(x = 0, y = 0) {
     scatterElapsed = 0;
     registerPortraitTouch(x, y, portraitGroup.position.x + x, portraitGroup.position.y + y);
+  },
+  setTouchTime(val) {
+    touchTimes[0] = val;
+    portraitMat.uniforms.uTouchTime.value[0] = val;
+    if (petalMat) petalMat.uniforms.uTouchTime.value[0] = val;
   },
   setZoom(z = 1.0) {
     drag.zoom = z;

@@ -103,7 +103,7 @@ body {
 }
 
 .hint.raised {
-  bottom: clamp(120px, 17vh, 165px);
+  bottom: calc(clamp(64px, 10vh, 108px) + 62px);
 }
 
 /* Minimal translucent glass pill */
