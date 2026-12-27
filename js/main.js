@@ -32,7 +32,7 @@ const STAGE_HINTS = {
   garden: 'move/click flowers · drag to orbit · scroll or pinch to zoom',
   blooms: 'tap roses & daisies · drag to orbit · scroll or pinch to zoom',
   sky: 'move your cursor to swirl the moonlit butterflies',
-  her: 'touch any part of her portrait for a floral wave',
+  her: 'touch any part of her portrait to scatter flowers & butterflies',
 };
 
 const clamp01 = (x) => Math.max(0, Math.min(1, x));
@@ -54,10 +54,31 @@ function glideProgress(t) {
   return 1 - 0.195 * Math.pow((1 - s) / 0.3, 1.77);
 }
 
-// Localized wave timing: expands softly outward from touch point, then settles back (~2.4s total)
-const WAVE_DURATION = 2.4;
-function waveActiveAmount(elapsed) {
-  return elapsed >= 0 && elapsed < WAVE_DURATION ? 1 : 0;
+// Localized patch scatter: quick burst -> brief flutter hold -> graceful gather back (~2.65s)
+const WAVE_DURATION = 2.75;
+const MAX_TOUCHES = 4;
+const touchOrigins = [
+  new THREE.Vector2(99, 99),
+  new THREE.Vector2(99, 99),
+  new THREE.Vector2(99, 99),
+  new THREE.Vector2(99, 99),
+];
+const touchTimes = [99, 99, 99, 99];
+let touchCursor = 0;
+
+function registerPortraitTouch(rx, ry, worldX, worldY) {
+  const slot = touchCursor % MAX_TOUCHES;
+  touchCursor++;
+  touchOrigins[slot].set(rx, ry);
+  touchTimes[slot] = 0;
+  portraitMat.uniforms.uTouchOrigin.value[slot].set(rx, ry - portraitMesh.position.y);
+  portraitMat.uniforms.uTouchTime.value[slot] = 0;
+  if (petalMat) {
+    petalMat.uniforms.uTouchOrigin.value[slot].set(rx, ry);
+    petalMat.uniforms.uTouchTime.value[slot] = 0;
+  }
+  spawnPatchButterflies(worldX, worldY, 0.28, 22);
+  spawnSparkleBurst(worldX, worldY, 0.45, 38, 1.85);
 }
 
 // Exact heart curve
@@ -766,6 +787,118 @@ for (let i = 0; i < BUTTERFLY_COUNT; i++) {
   butterflyGroup.add(root);
 }
 
+// Temporary flapping jewel-toned butterflies that burst RIGHT OUT of any touched portrait patch,
+// flutter around outward, linger briefly, and fly gracefully back to reform the spot!
+const patchButterflies = [];
+const PATCH_BFLY_MAX = 48;
+let patchBflyCursor = 0;
+for (let i = 0; i < PATCH_BFLY_MAX; i++) {
+  const mat = wingMaterials[i % wingMaterials.length].clone();
+  mat.opacity = 0;
+  const root = new THREE.Group();
+  const rw = new THREE.Mesh(rightWingGeo, mat);
+  const lw = new THREE.Mesh(leftWingGeo, mat);
+  root.add(rw, lw);
+  root.visible = false;
+  scene.add(root);
+  patchButterflies.push({
+    root,
+    rw,
+    lw,
+    mat,
+    active: false,
+    age: 0,
+    dur: 2.55,
+    ox: 0,
+    oy: 0,
+    oz: 0,
+    dx: 0,
+    dy: 0,
+    dz: 0,
+    swirlSign: 1,
+    flapSpeed: 16,
+    flapPhase: 0,
+    baseScale: 0.45,
+  });
+}
+
+function spawnPatchButterflies(wx, wy, wz, count = 22) {
+  for (let n = 0; n < count; n++) {
+    const b = patchButterflies[patchBflyCursor % PATCH_BFLY_MAX];
+    patchBflyCursor++;
+    b.active = true;
+    b.age = 0;
+    b.dur = 2.25 + Math.random() * 0.65;
+    // Start tightly clustered right inside the touched circular patch
+    const sa = Math.random() * Math.PI * 2;
+    const sr = Math.random() * 0.85;
+    b.ox = wx + Math.cos(sa) * sr;
+    b.oy = wy + Math.sin(sa) * sr;
+    b.oz = wz + (Math.random() - 0.5) * 0.25;
+    // Scatter outward widely like startled butterflies
+    const outAng = sa + (Math.random() - 0.5) * 0.9;
+    const outDist = 1.65 + Math.random() * 2.9;
+    b.dx = Math.cos(outAng) * outDist;
+    b.dy = Math.sin(outAng) * outDist * 0.9 + (Math.random() - 0.25) * 0.8;
+    b.dz = 0.55 + Math.random() * 1.9;
+    b.swirlSign = Math.random() < 0.5 ? 1 : -1;
+    b.flapSpeed = 14 + Math.random() * 10;
+    b.flapPhase = Math.random() * Math.PI * 2;
+    b.baseScale = 0.28 + Math.random() * 0.34;
+    b.root.visible = true;
+  }
+}
+
+function updatePatchButterflies(elapsed, dt) {
+  for (let i = 0; i < PATCH_BFLY_MAX; i++) {
+    const b = patchButterflies[i];
+    if (!b.active) continue;
+    b.age += dt;
+    if (b.age >= b.dur) {
+      b.active = false;
+      b.root.visible = false;
+      continue;
+    }
+    const u = b.age / b.dur;
+    // Scatter outward (0 -> 0.26) -> flutter/hover apart (0.26 -> 0.54) -> glide back together (0.54 -> 1.0)!
+    let env = 0;
+    if (u < 0.26) {
+      env = easeOutCubic(u / 0.26);
+    } else if (u < 0.54) {
+      env = 1.0 + Math.sin((u - 0.26) / 0.28 * Math.PI) * 0.08;
+    } else {
+      env = 1.0 - easeInOutCubic((u - 0.54) / 0.46);
+    }
+
+    const swirl = Math.sin(u * Math.PI) * 0.65 * b.swirlSign;
+    const tx = b.ox + b.dx * env + Math.cos(elapsed * 2.4 + b.flapPhase) * 0.22 * env + swirl * (b.dy * 0.16);
+    const ty = b.oy + b.dy * env + Math.sin(elapsed * 2.9 + b.flapPhase) * 0.24 * env - swirl * (b.dx * 0.16);
+    const tz = b.oz + b.dz * env;
+
+    const prevX = b.root.position.x;
+    const prevY = b.root.position.y;
+    b.root.position.set(tx, ty, tz);
+
+    const flap = Math.sin(elapsed * b.flapSpeed + b.flapPhase) * 1.12 + 0.12;
+    b.rw.rotation.y = flap;
+    b.lw.rotation.y = -flap;
+
+    // Gentle banking facing travel direction
+    const vx = tx - prevX;
+    const vy = ty - prevY;
+    const travelAng = Math.atan2(vy, vx);
+    b.root.rotation.set(
+      0.32 + Math.sin(elapsed * 3.0 + b.flapPhase) * 0.18,
+      Math.cos(travelAng) * 0.45,
+      (b.age < 0.1 ? 0 : Math.sin(elapsed * 4.0 + b.flapPhase) * 0.35)
+    );
+
+    const fade = smooth(0.0, 0.10, u) * (1.0 - smooth(0.82, 1.0, u));
+    b.mat.opacity = 0.94 * fade;
+    b.root.scale.setScalar(b.baseScale * (0.65 + 0.65 * env));
+  }
+}
+
 // ---------- ANGELINA'S FULL-FLOWER & BUTTERFLY PORTRAIT ----------
 const portraitGroup = new THREE.Group();
 portraitGroup.position.set(0, 12.12, 0);
@@ -794,19 +927,36 @@ const portraitMat = new THREE.ShaderMaterial({
     uTime: { value: 0 },
     uReveal: { value: 0 },
     uOpacity: { value: 0 },
-    uScatter: { value: 0 },
-    uScatterOrigin: { value: new THREE.Vector2(0, 0) },
-    uRippleTime: { value: 99 },
-    uRippleOrigin: { value: new THREE.Vector2(0, 0) },
+    uTouchOrigin: {
+      value: [
+        new THREE.Vector2(99, 99),
+        new THREE.Vector2(99, 99),
+        new THREE.Vector2(99, 99),
+        new THREE.Vector2(99, 99),
+      ],
+    },
+    uTouchTime: { value: [99, 99, 99, 99] },
   },
   vertexShader: `
     uniform float uTime;
-    uniform float uScatter;
-    uniform float uRippleTime;
-    uniform vec2 uRippleOrigin;
+    uniform vec2 uTouchOrigin[4];
+    uniform float uTouchTime[4];
     varying vec2 vUv;
     varying vec2 vLocal;
-    varying float vRipple;
+    varying float vPatchGlow;
+
+    // Burst (0 -> 0.45s), airy flutter linger (0.45 -> 1.25s), smooth reform (1.25 -> 2.65s)
+    float patchEnvelope(float t) {
+      if (t < 0.0 || t >= 2.68) return 0.0;
+      if (t < 0.45) {
+        float k = 1.0 - t / 0.45;
+        return 1.0 - k * k * k;
+      }
+      if (t < 1.25) return 1.0;
+      float r = clamp((t - 1.25) / 1.43, 0.0, 1.0);
+      float m = -2.0 * r + 2.0;
+      return 1.0 - (r < 0.5 ? 4.0 * r * r * r : 1.0 - (m * m * m) / 2.0);
+    }
 
     void main() {
       vUv = uv;
@@ -815,20 +965,20 @@ const portraitMat = new THREE.ShaderMaterial({
       pos.z += sin(uTime * 0.85 + pos.x * 0.72) * 0.08 + cos(uTime * 0.65 + pos.y * 0.85) * 0.06;
       pos.y += sin(uTime * 0.62) * 0.025;
 
-      // Expanding localized wave ripple ONLY around the touched spot (rest of portrait stays untouched!)
-      float rd = length(position.xy - uRippleOrigin);
-      if (uRippleTime < 2.6) {
-        float waveR = uRippleTime * 1.45;
-        float distFade = exp(-(rd * rd) / 3.6);
-        float cw = (rd - waveR) / 0.55;
-        float crest = exp(-(cw * cw));
-        float timeFade = smoothstep(0.0, 0.10, uRippleTime) * (1.0 - smoothstep(1.65, 2.5, uRippleTime));
-        float wave = crest * distFade * timeFade;
-        pos.z += wave * 0.58;
-        vRipple = wave;
-      } else {
-        vRipple = 0.0;
+      float totalGlow = 0.0;
+      for (int i = 0; i < 4; i++) {
+        float tt = uTouchTime[i];
+        float env = patchEnvelope(tt);
+        if (env > 0.001) {
+          vec2 d = position.xy - uTouchOrigin[i];
+          float rd = length(d);
+          // Slight gentle swell only at the touched patch edge
+          float swell = exp(-(rd * rd) / 2.4) * env;
+          pos.z += swell * 0.34;
+          totalGlow = max(totalGlow, swell);
+        }
       }
+      vPatchGlow = totalGlow;
       gl_Position = projectionMatrix * modelViewMatrix * vec4(pos, 1.0);
     }
   `,
@@ -838,11 +988,23 @@ const portraitMat = new THREE.ShaderMaterial({
     uniform float uTime;
     uniform float uReveal;
     uniform float uOpacity;
-    uniform float uRippleTime;
-    uniform vec2 uRippleOrigin;
+    uniform vec2 uTouchOrigin[4];
+    uniform float uTouchTime[4];
     varying vec2 vUv;
     varying vec2 vLocal;
-    varying float vRipple;
+    varying float vPatchGlow;
+
+    float patchEnvelope(float t) {
+      if (t < 0.0 || t >= 2.68) return 0.0;
+      if (t < 0.45) {
+        float k = 1.0 - t / 0.45;
+        return 1.0 - k * k * k;
+      }
+      if (t < 1.25) return 1.0;
+      float r = clamp((t - 1.25) / 1.43, 0.0, 1.0);
+      float m = -2.0 * r + 2.0;
+      return 1.0 - (r < 0.5 ? 4.0 * r * r * r : 1.0 - (m * m * m) / 2.0);
+    }
 
     void main() {
       if (uHasMap < 0.5) discard;
@@ -855,22 +1017,30 @@ const portraitMat = new THREE.ShaderMaterial({
       float waveEdge = uReveal * 1.15 - 0.12;
       float revealAlpha = 1.0 - smoothstep(waveEdge - 0.22, waveEdge + 0.12, dist);
 
-      // Localized wave shimmer & soft partial parting ONLY inside the traveling wave ring!
-      float localLift = 1.0;
-      if (uRippleTime < 2.6) {
-        float rd = length(vLocal - uRippleOrigin);
-        float waveR = uRippleTime * 1.45;
-        float distFade = exp(-(rd * rd) / 3.2);
-        float cw = (rd - waveR) / 0.42;
-        float crest = exp(-(cw * cw));
-        float timeFade = smoothstep(0.0, 0.08, uRippleTime) * (1.0 - smoothstep(1.4, 2.4, uRippleTime));
-        // Only softly parts ~68% right under the crest so the rest of her face stays crisp & still!
-        localLift = 1.0 - crest * distFade * timeFade * 0.68;
+      // Soft organic feathered parting ONLY at the touched patch(es) — rest of portrait stays 100% intact!
+      float keepAlpha = 1.0;
+      float rimGlow = 0.0;
+      for (int i = 0; i < 4; i++) {
+        float tt = uTouchTime[i];
+        float env = patchEnvelope(tt);
+        if (env > 0.001) {
+          vec2 d = vLocal - uTouchOrigin[i];
+          float rd = length(d);
+          float ang = atan(d.y, d.x);
+          // Organic floral-shaped edge (never a hard geometric cutout!)
+          float wobble = 0.22 * sin(ang * 5.0 + tt * 1.4) + 0.14 * cos(ang * 8.0 - tt * 1.1);
+          float patchRadius = (0.95 + env * 0.65) + wobble;
+          float inside = 1.0 - smoothstep(patchRadius - 0.55, patchRadius + 0.45, rd);
+          keepAlpha *= (1.0 - inside * env * 0.96);
+          // Shimmering rim glow right around where flowers lift off
+          float rim = exp(-((rd - patchRadius) * (rd - patchRadius)) / 0.24) * env;
+          rimGlow = max(rimGlow, rim);
+        }
       }
 
       float shimmer = 0.96 + 0.05 * sin(uTime * 1.4 + vLocal.x * 2.1 + vLocal.y * 1.7);
-      vec3 col = tex.rgb * shimmer + vec3(0.28, 0.16, 0.34) * vRipple * 0.55;
-      float alpha = tex.a * revealAlpha * localLift * uOpacity;
+      vec3 col = tex.rgb * shimmer + vec3(0.32, 0.16, 0.38) * (rimGlow * 0.62 + vPatchGlow * 0.16);
+      float alpha = tex.a * revealAlpha * keepAlpha * uOpacity;
       if (alpha < 0.005) discard;
       gl_FragColor = vec4(col, alpha);
     }
@@ -972,12 +1142,17 @@ async function loadPetalParticles() {
       uTime: { value: 0 },
       uAssemble: { value: 0 },
       uOpacity: { value: 0 },
-      uScatter: { value: 0 },
-      uScatterOrigin: { value: new THREE.Vector2(0, 0) },
       uPixelRatio: { value: Math.min(window.devicePixelRatio || 1, 2) },
       uMap: { value: atlasTex },
-      uRippleTime: { value: 99 },
-      uRippleOrigin: { value: new THREE.Vector2(0, 0) },
+      uTouchOrigin: {
+        value: [
+          new THREE.Vector2(99, 99),
+          new THREE.Vector2(99, 99),
+          new THREE.Vector2(99, 99),
+          new THREE.Vector2(99, 99),
+        ],
+      },
+      uTouchTime: { value: [99, 99, 99, 99] },
     },
     vertexShader: `
       attribute vec3 aStart;
@@ -992,21 +1167,33 @@ async function loadPetalParticles() {
 
       uniform float uTime;
       uniform float uAssemble;
-      uniform float uScatter;
-      uniform vec2 uScatterOrigin;
       uniform float uPixelRatio;
-      uniform float uRippleTime;
-      uniform vec2 uRippleOrigin;
+      uniform vec2 uTouchOrigin[4];
+      uniform float uTouchTime[4];
 
       varying vec3 vColor;
       varying float vAlpha;
       varying float vAngle;
       varying float vKind;
       varying float vSparkle;
+      varying float vFlap;
 
       float easeInOutCubic(float t) {
         float k = -2.0 * t + 2.0;
         return t < 0.5 ? 4.0 * t * t * t : 1.0 - (k * k * k) / 2.0;
+      }
+
+      // Burst outward -> flutter & hover apart briefly -> glide back together!
+      float patchEnvelope(float t) {
+        if (t < 0.0 || t >= 2.68) return 0.0;
+        if (t < 0.45) {
+          float k = 1.0 - t / 0.45;
+          return 1.0 - k * k * k;
+        }
+        if (t < 1.25) return 1.0;
+        float r = clamp((t - 1.25) / 1.43, 0.0, 1.0);
+        float m = -2.0 * r + 2.0;
+        return 1.0 - (r < 0.5 ? 4.0 * r * r * r : 1.0 - (m * m * m) / 2.0);
       }
 
       void main() {
@@ -1034,46 +1221,64 @@ async function loadPetalParticles() {
           pos.y += floatMask * cos(uTime * 0.58 + aSeed * 21.0) * 0.14;
         }
 
-        // LOCALIZED WAVE-RING SCATTER!
-        // Only the flowers & tiny butterflies near the touched spot lift, swirl out in a silky wave,
-        // and settle gracefully right back into place — the rest of her portrait stays completely still!
-        float localWave = 0.0;
-        if (uRippleTime < 2.6) {
-          vec2 fromTouch = position.xy - uRippleOrigin;
-          float rd = length(fromTouch);
-          float waveR = uRippleTime * 1.45;
-          // Tight localized falloff (~2.1 unit radius — never scatters the whole face!)
-          float distFade = exp(-(rd * rd) / 3.8);
-          float cw = (rd - waveR) / 0.58;
-          float crest = exp(-(cw * cw));
-          float timeFade = smoothstep(0.0, 0.08, uRippleTime) * (1.0 - smoothstep(1.55, 2.48, uRippleTime));
-          localWave = crest * distFade * timeFade;
-
-          vec2 outDir = rd > 0.04 ? normalize(fromTouch) : vec2(cos(aSeed * 6.283), sin(aSeed * 6.283));
-          float sAng = (aSeed - 0.5) * 1.15 + localWave * 0.95;
-          float sc = cos(sAng);
-          float ss = sin(sAng);
-          vec2 swirlDir = vec2(outDir.x * sc - outDir.y * ss, outDir.x * ss + outDir.y * sc);
-          float liftDist = localWave * (0.85 + fract(aSeed * 5.7) * 1.45);
-          pos.xy += swirlDir * liftDist;
-          pos.z += localWave * (0.95 + fract(aSeed * 9.3) * 1.25);
+        // LOCALIZED BUTTERFLY-LIKE PATCH SCATTER & REFORM (supports up to 4 simultaneous touches!)
+        float totalScatter = 0.0;
+        vec3 scatterOffset = vec3(0.0);
+        for (int i = 0; i < 4; i++) {
+          float tt = uTouchTime[i];
+          float env = patchEnvelope(tt);
+          if (env > 0.001) {
+            vec2 fromTouch = position.xy - uTouchOrigin[i];
+            float rd = length(fromTouch);
+            float patchAng = atan(fromTouch.y, fromTouch.x);
+            // Match exact organic floral patch radius as portraitMat!
+            float wobble = 0.22 * sin(patchAng * 5.0 + tt * 1.4) + 0.14 * cos(patchAng * 8.0 - tt * 1.1);
+            float radius = 1.68 + wobble;
+            // ONLY particles inside the touched patch scatter — the rest of her portrait stays 100% still!
+            float mask = 1.0 - smoothstep(radius * 0.48, radius, rd);
+            if (mask > 0.001) {
+              // Slight staggered delay so it ripples gracefully out from the exact finger point!
+              float sEnv = env * mask;
+              vec2 outDir = rd > 0.04 ? normalize(fromTouch) : vec2(cos(aSeed * 6.283), sin(aSeed * 6.283));
+              // Playful spiral scatter curve like startled butterflies
+              float sAng = (aSeed - 0.5) * 1.9 + sin(tt * 2.2 + aSeed * 12.0) * 0.35;
+              float sc = cos(sAng);
+              float ss = sin(sAng);
+              vec2 swirlDir = vec2(outDir.x * sc - outDir.y * ss, outDir.x * ss + outDir.y * sc);
+              float dist = sEnv * (1.85 + fract(aSeed * 7.3) * 3.45);
+              scatterOffset.xy += swirlDir * dist;
+              // Gentle hovering flutter while suspended in air!
+              scatterOffset.x += sin(uTime * (4.0 + aSeed * 5.0) + aSeed * 19.0) * 0.20 * sEnv;
+              scatterOffset.y += cos(uTime * (3.6 + aSeed * 6.0) + aSeed * 23.0) * 0.22 * sEnv + 0.28 * sEnv;
+              scatterOffset.z += sEnv * (0.95 + fract(aSeed * 11.7) * 2.35);
+              totalScatter = max(totalScatter, sEnv);
+            }
+          }
         }
+        pos += scatterOffset;
 
         // Delicate face-layer flowers stay softly woven across her face at rest
-        // and bloom crisply right under the traveling wave crest!
+        // and bloom to 100% vivid fullness the instant that patch lifts off!
         float faceSettle = (aLayer > 0.5 && aLayer < 1.5)
-          ? mix(mix(1.0, 0.34, smoothstep(0.60, 0.96, p)), 1.0, smoothstep(0.0, 0.35, localWave))
+          ? mix(mix(1.0, 0.34, smoothstep(0.60, 0.96, p)), 1.0, smoothstep(0.0, 0.18, totalScatter))
           : 1.0;
 
-        vSparkle = 0.92 + 0.16 * sin(uTime * (2.0 + aSeed * 4.5) + aSeed * 36.0) + localWave * 0.32;
-        vColor = aColor * (0.94 + localWave * 0.24);
+        // Morph ~42% of airborne scattered particles into flapping tiny butterflies!
+        float chosenKind = (totalScatter > 0.16 && fract(aSeed * 17.3) < 0.42) ? 3.0 : aKind;
+        float isBfly = step(2.5, chosenKind);
+        // Live horizontal wing-flap squeeze while flying!
+        vFlap = mix(1.0, 0.36 + 0.64 * abs(sin(uTime * (11.0 + aSeed * 9.0) + aSeed * 25.0)), isBfly * smoothstep(0.05, 0.35, totalScatter));
+
+        vSparkle = 0.92 + 0.16 * sin(uTime * (2.0 + aSeed * 4.5) + aSeed * 36.0) + totalScatter * 0.28;
+        vColor = aColor * (0.94 + totalScatter * 0.22);
         vAlpha = aAlpha * faceSettle;
-        vKind = aKind;
-        vAngle = aRot + uTime * (aKind > 2.5 ? sin(uTime * 2.0 + aSeed * 10.0) * 0.42 : (0.14 - 0.28 * fract(aSeed * 3.7))) + localWave * 2.2 * (aSeed - 0.5);
+        vKind = chosenKind;
+        vAngle = aRot + uTime * (isBfly > 0.5 ? sin(uTime * 2.4 + aSeed * 10.0) * 0.55 : (0.14 - 0.28 * fract(aSeed * 3.7))) + totalScatter * 2.6 * (aSeed - 0.5);
 
         vec4 mv = modelViewMatrix * vec4(pos, 1.0);
-        float worldSize = aSize * (1.28 - 0.12 * floatMask + swirl * 0.45 + localWave * 0.58);
-        gl_PointSize = clamp(worldSize * 620.0 * uPixelRatio / max(1.2, -mv.z), 2.0, 34.0);
+        float sizeBoost = 1.0 + totalScatter * (isBfly > 0.5 ? 1.15 : 0.48);
+        float worldSize = aSize * (1.28 - 0.12 * floatMask + swirl * 0.45) * sizeBoost;
+        gl_PointSize = clamp(worldSize * 620.0 * uPixelRatio / max(1.2, -mv.z), 2.0, 38.0);
         gl_Position = projectionMatrix * mv;
       }
     `,
@@ -1085,12 +1290,16 @@ async function loadPetalParticles() {
       varying float vAngle;
       varying float vKind;
       varying float vSparkle;
+      varying float vFlap;
 
       void main() {
         vec2 uv = gl_PointCoord - 0.5;
         float c = cos(vAngle);
         float s = sin(vAngle);
-        uv = vec2(uv.x * c - uv.y * s, uv.x * s + uv.y * c) + 0.5;
+        uv = vec2(uv.x * c - uv.y * s, uv.x * s + uv.y * c);
+        // Live flapping wing perspective squeeze for butterflies!
+        uv.x /= max(0.28, vFlap);
+        uv += 0.5;
         if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) discard;
 
         float k = floor(vKind + 0.5);
@@ -1370,29 +1579,24 @@ window.addEventListener('pointerup', (e) => {
     return;
   }
 
-  // 2. Tap in HER -> LOCALIZED floral wave radiating ONLY around the touched spot!
+  // 2. Tap ANY spot on HER -> ONLY that touched patch scatters outward like butterflies & flowers,
+  //    hovers apart briefly, and flutters gracefully back together! (Up to 4 simultaneous spots!)
   if (sceneTime >= 11.0) {
     if (raycaster.ray.intersectPlane(portraitPlane, hitPt)) {
       hasInteractedHer = true;
       const rx = hitPt.x - portraitGroup.position.x;
       const ry = hitPt.y - portraitGroup.position.y;
       scatterElapsed = 0;
-      portraitMat.uniforms.uRippleOrigin.value.set(rx, ry - portraitMesh.position.y);
-      portraitMat.uniforms.uRippleTime.value = 0;
-      if (petalMat) {
-        petalMat.uniforms.uRippleOrigin.value.set(rx, ry);
-        petalMat.uniforms.uRippleTime.value = 0;
-      }
-      spawnSparkleBurst(hitPt.x, hitPt.y, 0.45, 36, 1.5);
-      // Gently flutter ONLY butterflies near the touched point!
+      registerPortraitTouch(rx, ry, hitPt.x, hitPt.y);
+      // Gently flutter ONLY outer butterflies right next to the touched point
       for (let i = 0; i < butterflies.length; i++) {
         const b = butterflies[i];
         if (!b.root.visible) continue;
         const dx = b.root.position.x - hitPt.x;
         const dy = b.root.position.y - hitPt.y;
         const d = Math.hypot(dx, dy);
-        if (d < 4.8) {
-          const f = (1 - d / 4.8) * 1.9;
+        if (d < 4.5) {
+          const f = (1 - d / 4.5) * 1.9;
           b.ox += (dx / Math.max(0.25, d)) * f;
           b.oy += (dy / Math.max(0.25, d)) * f * 0.8 + 0.35;
           b.oz += 0.5 * f;
@@ -1547,8 +1751,12 @@ function updateScene(t, elapsed, dt) {
   moon.visible = moonMat.opacity > 0.01;
   moon.position.y = lerp(22.5, 19.5, smooth(5.5, 9.2, t));
 
-  // Localized floral wave active indicator (butterflies react gently nearby, not whole screen burst!)
-  const sAmt = waveActiveAmount(scatterElapsed) * 0.14;
+  // Update localized portrait patch-butterflies!
+  updatePatchButterflies(elapsed, dt);
+
+  // Subtle ambient glow reactivity when any patch is scattering
+  const anyActiveTouch = touchTimes.some((tt) => tt < WAVE_DURATION);
+  const sAmt = anyActiveTouch ? 0.14 : 0.0;
 
   // Butterflies (with interactive cursor nudge + joyful scatter burst!)
   const vortexT = smooth(5.5, 8.8, t);
@@ -1609,12 +1817,10 @@ function updateScene(t, elapsed, dt) {
     petalMat.uniforms.uTime.value = elapsed;
     petalMat.uniforms.uAssemble.value = assemble;
     petalMat.uniforms.uOpacity.value = pOpacity;
-    petalMat.uniforms.uScatter.value = sAmt;
   }
   portraitMat.uniforms.uTime.value = elapsed;
   portraitMat.uniforms.uReveal.value = smooth(8.6, 12.4, t);
   portraitMat.uniforms.uOpacity.value = smooth(8.5, 10.6, t);
-  portraitMat.uniforms.uScatter.value = sAmt;
 
   if (bloomPass) {
     bloomPass.strength = lerp(0.32, 0.16, smooth(9.6, 13.0, t)) + sAmt * 0.10;
@@ -1672,8 +1878,13 @@ function animate() {
   }
 
   scatterElapsed += dt;
-  portraitMat.uniforms.uRippleTime.value += dt;
-  if (petalMat) petalMat.uniforms.uRippleTime.value += dt;
+  for (let i = 0; i < MAX_TOUCHES; i++) {
+    if (touchTimes[i] < 10) {
+      touchTimes[i] += dt;
+      portraitMat.uniforms.uTouchTime.value[i] = touchTimes[i];
+      if (petalMat) petalMat.uniforms.uTouchTime.value[i] = touchTimes[i];
+    }
+  }
 
   updateScene(sceneTime, totalElapsed, dt);
 
@@ -1699,12 +1910,7 @@ window.__ANGELINA__ = {
   },
   scatter(x = 0, y = 0) {
     scatterElapsed = 0;
-    portraitMat.uniforms.uRippleOrigin.value.set(x, y - portraitMesh.position.y);
-    portraitMat.uniforms.uRippleTime.value = 0;
-    if (petalMat) {
-      petalMat.uniforms.uRippleOrigin.value.set(x, y);
-      petalMat.uniforms.uRippleTime.value = 0;
-    }
+    registerPortraitTouch(x, y, portraitGroup.position.x + x, portraitGroup.position.y + y);
   },
   setZoom(z = 1.0) {
     drag.zoom = z;
