@@ -1,0 +1,4 @@
+# Keep raw uncropped source photo local; site uses assets/her.png & data/petals.js
+IMG_20261226_220809_724.jpg
+.DS_Store
+Thumbs.db

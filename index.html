@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>every flower led me to you — Angelina</title>
+  <meta name="description" content="A luminous 3D flower garden made for Angelina — every flower led me to you." />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,400;0,500;1,400;1,500;1,600&family=Inter:wght@300;400;500&display=swap"
+    rel="stylesheet"
+  />
+  <link rel="stylesheet" href="css/style.css" />
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+      }
+    }
+  </script>
+</head>
+<body>
+  <canvas id="scene-canvas" aria-label="Interactive 3D heart flower garden transforming into Angelina's petal portrait"></canvas>
+
+  <!-- Subtle vignette overlay for cinematic depth -->
+  <div class="vignette" aria-hidden="true"></div>
+
+  <!-- Final poetic line beneath Angelina's floating petal portrait -->
+  <div id="dedication" class="dedication" aria-live="polite">
+    <p class="dedication-line">every flower led me to you</p>
+  </div>
+
+  <!-- Minimal floating control bar (fades gently when idle) -->
+  <nav id="controls" class="controls" aria-label="Scene controls">
+    <button id="btn-replay" class="ctrl-btn" type="button" title="Replay from the beginning">
+      <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M3 12a9 9 0 1 0 3-6.7L3 8" />
+        <path d="M3 3v5h5" />
+      </svg>
+      <span>Replay</span>
+    </button>
+
+    <div class="divider" aria-hidden="true"></div>
+
+    <div class="chapter-dots" role="group" aria-label="Chapters">
+      <button class="chapter-btn active" type="button" data-time="0.0" title="Heart Garden">Garden</button>
+      <button class="chapter-btn" type="button" data-time="3.6" title="Bloom Glide">Blooms</button>
+      <button class="chapter-btn" type="button" data-time="6.9" title="Moonlit Vortex">Sky</button>
+      <button class="chapter-btn" type="button" data-time="11.2" title="Petal Portrait">Her</button>
+    </div>
+
+    <div class="divider" aria-hidden="true"></div>
+
+    <button id="btn-sound" class="ctrl-btn icon-only" type="button" title="Toggle gentle music" aria-pressed="false">
+      <svg id="icon-muted" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
+        <line x1="23" y1="9" x2="17" y2="15" />
+        <line x1="17" y1="9" x2="23" y2="15" />
+      </svg>
+      <svg id="icon-playing" class="hidden" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
+        <path d="M15.54 8.46a5 5 0 0 1 0 7.07" />
+        <path d="M19.07 4.93a10 10 0 0 1 0 14.14" />
+      </svg>
+    </button>
+
+    <div class="progress-track" aria-hidden="true">
+      <div id="progress-fill" class="progress-fill"></div>
+    </div>
+  </nav>
+
+  <!-- Subtle gentle loader -->
+  <div id="loader" class="loader" aria-hidden="true">
+    <div class="loader-petal"></div>
+    <p>planting every flower&hellip;</p>
+  </div>
+
+  <script src="data/petals.js"></script>
+  <script type="module" src="js/main.js"></script>
+</body>
+</html>
