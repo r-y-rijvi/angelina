@@ -254,15 +254,123 @@ export function createButterflyWingTexture(palette, size = 256) {
 }
 
 /**
- * 5. Crisp glowing floral petal sprite for Angelina's 9,000-petal floating portrait
+ * 5. 2x2 High-Res Sprite Atlas for 24,000 living 3D particles:
+ *    (0,0) top-left:    5-petal plump glowing garden blossom
+ *    (1,0) top-right:   delicate silky rose petal
+ *    (0,1) bottom-left: luminous 4-point floral sparkle
+ *    (1,1) bottom-right: miniature glowing butterfly!
+ */
+export function createPetalAtlasTexture(size = 512) {
+  const [c, ctx] = makeCanvas(size);
+  const half = size / 2;
+  const r = half * 0.42;
+
+  // Note: Canvas Y=0 is TOP, WebGL UV v=1 is TOP (flipY=true default on CanvasTexture)
+  // Cell (col=0, row=0) -> top-left -> 5-petal plump blossom
+  {
+    const cx = half * 0.5;
+    const cy = half * 0.5;
+    for (let k = 0; k < 5; k++) {
+      const a = (k * Math.PI * 2) / 5 - Math.PI / 2;
+      const px = cx + Math.cos(a) * r * 0.48;
+      const py = cy + Math.sin(a) * r * 0.48;
+      const g = ctx.createRadialGradient(px, py, r * 0.04, px, py, r * 0.48);
+      g.addColorStop(0, 'rgba(255,255,255,1.0)');
+      g.addColorStop(0.65, 'rgba(255,250,255,0.92)');
+      g.addColorStop(1, 'rgba(255,240,252,0.0)');
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.arc(px, py, r * 0.48, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    const core = ctx.createRadialGradient(cx, cy, 0, cx, cy, r * 0.24);
+    core.addColorStop(0, 'rgba(255,252,225,1.0)');
+    core.addColorStop(1, 'rgba(255,240,200,0.0)');
+    ctx.fillStyle = core;
+    ctx.beginPath();
+    ctx.arc(cx, cy, r * 0.24, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Cell (col=1, row=0) -> top-right -> silky oval rose petal
+  {
+    const cx = half * 1.5;
+    const cy = half * 0.5;
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.rotate(-0.35);
+    const g = ctx.createRadialGradient(-r * 0.08, -r * 0.06, r * 0.04, 0, 0, r * 0.92);
+    g.addColorStop(0, 'rgba(255,255,255,1.0)');
+    g.addColorStop(0.58, 'rgba(255,250,255,0.92)');
+    g.addColorStop(1, 'rgba(255,235,250,0.0)');
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.ellipse(0, 0, r * 0.85, r * 0.52, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  // Cell (col=0, row=1) -> bottom-left -> glowing 4-point star sparkle
+  {
+    const cx = half * 0.5;
+    const cy = half * 1.5;
+    const g = ctx.createRadialGradient(cx, cy, 0, cx, cy, r * 0.92);
+    g.addColorStop(0, 'rgba(255,255,255,1.0)');
+    g.addColorStop(0.28, 'rgba(255,246,255,0.85)');
+    g.addColorStop(1, 'rgba(255,220,250,0.0)');
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(cx, cy, r * 0.55, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = 'rgba(255,255,255,0.95)';
+    ctx.beginPath();
+    ctx.moveTo(cx, cy - r * 0.96);
+    ctx.quadraticCurveTo(cx + r * 0.14, cy - r * 0.14, cx + r * 0.96, cy);
+    ctx.quadraticCurveTo(cx + r * 0.14, cy + r * 0.14, cx, cy + r * 0.96);
+    ctx.quadraticCurveTo(cx - r * 0.14, cy + r * 0.14, cx - r * 0.96, cy);
+    ctx.quadraticCurveTo(cx - r * 0.14, cy - r * 0.14, cx, cy - r * 0.96);
+    ctx.closePath();
+    ctx.fill();
+  }
+
+  // Cell (col=1, row=1) -> bottom-right -> miniature glowing butterfly silhouette
+  {
+    const cx = half * 1.5;
+    const cy = half * 1.5;
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.fillStyle = 'rgba(255,255,255,0.96)';
+    // Upper wings
+    ctx.beginPath();
+    ctx.ellipse(-r * 0.44, -r * 0.24, r * 0.48, r * 0.34, -0.45, 0, Math.PI * 2);
+    ctx.ellipse(r * 0.44, -r * 0.24, r * 0.48, r * 0.34, 0.45, 0, Math.PI * 2);
+    ctx.fill();
+    // Lower wings
+    ctx.fillStyle = 'rgba(255,246,255,0.88)';
+    ctx.beginPath();
+    ctx.ellipse(-r * 0.30, r * 0.28, r * 0.32, r * 0.28, 0.35, 0, Math.PI * 2);
+    ctx.ellipse(r * 0.30, r * 0.28, r * 0.32, r * 0.28, -0.35, 0, Math.PI * 2);
+    ctx.fill();
+    // Body highlight
+    ctx.fillStyle = 'rgba(255,255,235,1.0)';
+    ctx.beginPath();
+    ctx.ellipse(0, r * 0.02, r * 0.07, r * 0.34, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  return finalize(c);
+}
+
+/**
+ * Legacy single petal sprite helper
  */
 export function createPetalSpriteTexture(size = 128) {
   const [c, ctx] = makeCanvas(size);
   const cx = size / 2;
   const cy = size / 2;
   const r = size * 0.44;
-
-  // Delicate pointed rose/blossom petal shape (gradient in translated local coords!)
   ctx.save();
   ctx.translate(cx, cy);
   const grad = ctx.createRadialGradient(-r * 0.08, -r * 0.1, r * 0.04, 0, 0, r * 0.96);
@@ -271,15 +379,10 @@ export function createPetalSpriteTexture(size = 128) {
   grad.addColorStop(0.86, 'rgba(255,240,252,0.68)');
   grad.addColorStop(1, 'rgba(255,230,250,0.0)');
   ctx.fillStyle = grad;
-
   ctx.beginPath();
-  ctx.moveTo(0, -r * 0.92);
-  ctx.bezierCurveTo(r * 0.78, -r * 0.62, r * 0.88, r * 0.56, 0, r * 0.88);
-  ctx.bezierCurveTo(-r * 0.88, r * 0.56, -r * 0.78, -r * 0.62, 0, -r * 0.92);
-  ctx.closePath();
+  ctx.ellipse(0, 0, r * 0.85, r * 0.56, 0, 0, Math.PI * 2);
   ctx.fill();
   ctx.restore();
-
   return finalize(c);
 }
 

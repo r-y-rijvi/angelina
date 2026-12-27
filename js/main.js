@@ -8,11 +8,11 @@ import {
   createRoseTexture,
   createBlossomTexture,
   createButterflyWingTexture,
-  createPetalSpriteTexture,
+  createPetalAtlasTexture,
   createGlowDotTexture,
   createMoonTexture,
   createPortraitGlowTexture,
-} from './textures.js?v=2';
+} from './textures.js?v=3';
 import { DreamAudio } from './audio.js';
 
 // ---------- TIMELINE (seconds) ----------
@@ -521,10 +521,9 @@ for (let i = 0; i < BUTTERFLY_COUNT; i++) {
   butterflyGroup.add(root);
 }
 
-// ---------- ANGELINA'S 9,000-PETAL FLOATING PORTRAIT ----------
+// ---------- ANGELINA'S HIGH-RES SEAMLESS FLOWER & BUTTERFLY PORTRAIT ----------
 const portraitGroup = new THREE.Group();
-// Positioned high in the starry sky facing the final camera cleanly!
-portraitGroup.position.set(0, 12.2, 0);
+portraitGroup.position.set(0, 12.12, 0);
 scene.add(portraitGroup);
 
 // Soft pearlescent aura halo behind the portrait
@@ -535,173 +534,302 @@ const auraMat = new THREE.MeshBasicMaterial({
   blending: THREE.AdditiveBlending,
   opacity: 0.0,
 });
-const auraMesh = new THREE.Mesh(new THREE.PlaneGeometry(11.5, 9.6), auraMat);
-auraMesh.position.set(0, 0.1, -0.75);
+const auraMesh = new THREE.Mesh(new THREE.PlaneGeometry(11.8, 10.2), auraMat);
+auraMesh.position.set(0, 0.0, -0.75);
 portraitGroup.add(auraMesh);
 
-// Keep underGlowMesh hidden so pure 9,000 glowing petals shine with ZERO flat crop edges!
-const underGlowMat = new THREE.MeshBasicMaterial({
-  transparent: true,
-  depthWrite: false,
-  opacity: 0.0,
-  visible: false,
-});
-const underGlowMesh = new THREE.Mesh(new THREE.PlaneGeometry(7.24, 5.9), underGlowMat);
-portraitGroup.add(underGlowMesh);
-
-// Build 9,000-petal shader particle system directly from data/petals.js!
-const pData = window.PORTRAIT_PETALS;
-const P_COUNT = pData ? pData.count : 0;
-
-const pTarget = new Float32Array(P_COUNT * 3);
-const pStart = new Float32Array(P_COUNT * 3);
-const pColor = new Float32Array(P_COUNT * 3);
-const pSize = new Float32Array(P_COUNT);
-const pAlpha = new Float32Array(P_COUNT);
-const pDelay = new Float32Array(P_COUNT);
-const pSeed = new Float32Array(P_COUNT);
-
-for (let i = 0; i < P_COUNT; i++) {
-  pTarget[i * 3] = pData.x[i];
-  pTarget[i * 3 + 1] = pData.y[i];
-  pTarget[i * 3 + 2] = pData.z[i];
-
-  // Start each petal inside the heart garden far below (relative to portraitGroup at y=12.2)!
-  const ht = rand() * Math.PI * 2;
-  const hr = Math.pow(rand(), 0.56) * 0.96;
-  const [hx, hy] = heartPoint(ht, 0.42 * hr);
-  pStart[i * 3] = hx;
-  pStart[i * 3 + 1] = -12.0 + rand() * 0.85;
-  pStart[i * 3 + 2] = -hy;
-
-  // Convert sRGB (0..255) accurately to LINEAR space for HDR EffectComposer + OutputPass!
-  pColor[i * 3] = Math.pow(pData.r[i] / 255, 2.2);
-  pColor[i * 3 + 1] = Math.pow(pData.g[i] / 255, 2.2);
-  pColor[i * 3 + 2] = Math.pow(pData.b[i] / 255, 2.2);
-
-  pSize[i] = pData.s[i];
-  pAlpha[i] = pData.o[i];
-
-  // Eyes/face assemble slightly ahead of outer shoulders/halo so her gaze appears like magic!
-  const distFromFace = Math.hypot(pData.x[i] - 0.55, pData.y[i] - 0.45);
-  pDelay[i] = clamp01(distFromFace * 0.12 + rand() * 0.24);
-  pSeed[i] = rand();
-}
-
-const petalGeo = new THREE.BufferGeometry();
-petalGeo.setAttribute('position', new THREE.BufferAttribute(pTarget, 3));
-petalGeo.setAttribute('aStart', new THREE.BufferAttribute(pStart, 3));
-petalGeo.setAttribute('aColor', new THREE.BufferAttribute(pColor, 3));
-petalGeo.setAttribute('aSize', new THREE.BufferAttribute(pSize, 1));
-petalGeo.setAttribute('aAlpha', new THREE.BufferAttribute(pAlpha, 1));
-petalGeo.setAttribute('aDelay', new THREE.BufferAttribute(pDelay, 1));
-petalGeo.setAttribute('aSeed', new THREE.BufferAttribute(pSeed, 1));
-
-const petalMat = new THREE.ShaderMaterial({
+// Layer A: High-resolution seamless flower & butterfly tapestry (1200x1028 RGBA)
+// Exact spatial match with data/petals.bin:
+//   scale_w = 6.25 / 1028, width = 1200 * scale_w = 7.2957, height = 6.25, centerY = -0.1875
+const P_HEIGHT = 6.25;
+const P_WIDTH = P_HEIGHT * (1200 / 1028);
+const portraitGeo = new THREE.PlaneGeometry(P_WIDTH, P_HEIGHT, 48, 40);
+const portraitMat = new THREE.ShaderMaterial({
   transparent: true,
   depthWrite: false,
   uniforms: {
+    uMap: { value: null },
+    uHasMap: { value: 0 },
     uTime: { value: 0 },
-    uAssemble: { value: 0 }, // 0 = in garden, 1 = assembled portrait
+    uReveal: { value: 0 },
     uOpacity: { value: 0 },
-    uPixelRatio: { value: Math.min(window.devicePixelRatio || 1, 2) },
-    uMap: { value: createPetalSpriteTexture(128) },
     uRippleTime: { value: 99 },
     uRippleOrigin: { value: new THREE.Vector2(0, 0) },
   },
   vertexShader: `
-    attribute vec3 aStart;
-    attribute vec3 aColor;
-    attribute float aSize;
-    attribute float aAlpha;
-    attribute float aDelay;
-    attribute float aSeed;
-
     uniform float uTime;
-    uniform float uAssemble;
-    uniform float uPixelRatio;
+    uniform float uReveal;
     uniform float uRippleTime;
     uniform vec2 uRippleOrigin;
-
-    varying vec3 vColor;
-    varying float vAlpha;
-    varying float vAngle;
-    varying float vSparkle;
-
-    float easeInOutCubic(float t) {
-      float k = -2.0 * t + 2.0;
-      return t < 0.5 ? 4.0 * t * t * t : 1.0 - (k * k * k) / 2.0;
-    }
+    varying vec2 vUv;
+    varying vec2 vLocal;
+    varying float vRipple;
 
     void main() {
-      float rawP = clamp((uAssemble - aDelay * 0.42) / 0.58, 0.0, 1.0);
-      float p = easeInOutCubic(rawP);
+      vUv = uv;
+      vLocal = position.xy;
+      vec3 pos = position;
+      // Gentle living wave synchronized with the 24,000 floating petals!
+      pos.z += sin(uTime * 0.85 + pos.x * 0.72) * 0.08 + cos(uTime * 0.65 + pos.y * 0.85) * 0.06;
+      pos.y += sin(uTime * 0.62) * 0.025;
 
-      // Swirling upward vortex spiral during flight!
-      float swirl = (1.0 - p) * sin(p * 3.14159265);
-      float ang = swirl * (4.6 + aSeed * 5.2);
-      float radBoost = swirl * (1.8 + aSeed * 3.2);
-
-      vec3 pos = mix(aStart, position, p);
-      float cx = cos(ang);
-      float sx = sin(ang);
-      vec2 rotXZ = vec2(pos.x * cx - pos.z * sx, pos.x * sx + pos.z * cx);
-      pos.x = rotXZ.x + cos(ang + aSeed * 6.28) * radBoost * 0.5;
-      pos.z = rotXZ.y + sin(ang + aSeed * 6.28) * radBoost * 0.5;
-      pos.y += swirl * (1.2 + aSeed * 1.4);
-
-      // Soft dreamy breathing float waves once assembled
-      float floatMask = smoothstep(0.6, 1.0, p);
-      pos.z += floatMask * (
-        sin(uTime * 0.95 + position.x * 0.85) * 0.14 +
-        cos(uTime * 0.72 + position.y * 0.92) * 0.10
-      );
-      pos.y += floatMask * sin(uTime * 0.65 + aSeed * 6.28) * 0.035;
-
-      // Safe NaN-free interactive click ripple wave!
       float rd = length(position.xy - uRippleOrigin);
-      float dWave = rd - uRippleTime * 5.2;
+      float dw = rd - uRippleTime * 5.2;
       float rw = 0.0;
       if (uRippleTime < 6.0) {
-        rw = sin(dWave * 3.2) * exp(-(dWave * dWave) * 0.75) * exp(-uRippleTime * 1.1);
+        rw = sin(dw * 3.2) * exp(-(dw * dw) * 0.75) * exp(-uRippleTime * 1.1);
       }
-      pos.z += floatMask * rw * 0.95;
-
-      // Subtle gentle fairy shimmer (zero white blowout!)
-      vSparkle = 0.92 + 0.12 * sin(uTime * (1.8 + aSeed * 3.8) + aSeed * 40.0);
-      vColor = aColor * (0.94 + 0.08 * floatMask + max(0.0, rw) * 0.25);
-      vAlpha = aAlpha * (0.82 + 0.18 * floatMask);
-      vAngle = aSeed * 6.28318 + uTime * (0.12 - 0.24 * fract(aSeed * 3.7)) * (1.0 - floatMask * 0.8);
-
-      vec4 mv = modelViewMatrix * vec4(pos, 1.0);
-      // Lush crisp floral petals filling her face seamlessly while keeping eyes/smile razor sharp!
-      float worldSize = aSize * (1.72 - 0.14 * floatMask + swirl * 0.55);
-      gl_PointSize = clamp(worldSize * 670.0 * uPixelRatio / max(1.2, -mv.z), 2.4, 26.0);
-      gl_Position = projectionMatrix * mv;
+      pos.z += rw * 0.65;
+      vRipple = max(0.0, rw);
+      gl_Position = projectionMatrix * modelViewMatrix * vec4(pos, 1.0);
     }
   `,
   fragmentShader: `
     uniform sampler2D uMap;
+    uniform float uHasMap;
+    uniform float uTime;
+    uniform float uReveal;
     uniform float uOpacity;
-    varying vec3 vColor;
-    varying float vAlpha;
-    varying float vAngle;
-    varying float vSparkle;
+    varying vec2 vUv;
+    varying vec2 vLocal;
+    varying float vRipple;
+
     void main() {
-      vec2 uv = gl_PointCoord - 0.5;
-      float c = cos(vAngle);
-      float s = sin(vAngle);
-      uv = vec2(uv.x * c - uv.y * s, uv.x * s + uv.y * c) + 0.5;
-      vec4 tex = texture2D(uMap, uv);
-      if (tex.a < 0.04) discard;
-      gl_FragColor = vec4(vColor * vSparkle, tex.a * vAlpha * uOpacity);
+      if (uHasMap < 0.5) discard;
+      vec4 tex = texture2D(uMap, vUv);
+      if (tex.a < 0.01) discard;
+
+      // Soft radial bloom reveal centered right on Angelina's eyes & smile!
+      vec2 faceCenter = vec2(0.56, 0.56);
+      float dist = length((vUv - faceCenter) * vec2(1.05, 1.0));
+      float waveEdge = uReveal * 1.15 - 0.12;
+      float revealAlpha = 1.0 - smoothstep(waveEdge - 0.22, waveEdge + 0.12, dist);
+
+      // Gentle fairy shimmer & interactive click wave glow (zero white clipping!)
+      float shimmer = 0.96 + 0.05 * sin(uTime * 1.4 + vLocal.x * 2.1 + vLocal.y * 1.7);
+      vec3 col = tex.rgb * shimmer + vec3(0.18, 0.12, 0.22) * vRipple;
+      gl_FragColor = vec4(col, tex.a * revealAlpha * uOpacity);
     }
   `,
 });
 
-const portraitPoints = new THREE.Points(petalGeo, petalMat);
-portraitPoints.frustumCulled = false;
-portraitGroup.add(portraitPoints);
+const portraitMesh = new THREE.Mesh(portraitGeo, portraitMat);
+portraitMesh.position.set(0, -0.1875, -0.05);
+portraitGroup.add(portraitMesh);
+
+const texLoader = new THREE.TextureLoader();
+texLoader.load('assets/her_floral.png?v=5', (tex) => {
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = renderer.capabilities.getMaxAnisotropy ? renderer.capabilities.getMaxAnisotropy() : 4;
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  portraitMat.uniforms.uMap.value = tex;
+  portraitMat.uniforms.uHasMap.value = 1;
+});
+
+// Layer B: 24,000 living 3D GPU blossoms, rose petals, sparkles & tiny butterflies!
+let petalMat = null;
+const atlasTex = createPetalAtlasTexture(512);
+
+async function loadPetalParticles() {
+  const res = await fetch('data/petals.bin?v=5');
+  const buf = await res.arrayBuffer();
+  const dv = new DataView(buf);
+  const count = dv.getUint32(0, true);
+
+  const pTarget = new Float32Array(count * 3);
+  const pStart = new Float32Array(count * 3);
+  const pColor = new Float32Array(count * 3);
+  const pSize = new Float32Array(count);
+  const pAlpha = new Float32Array(count);
+  const pKind = new Float32Array(count);
+  const pSeed = new Float32Array(count);
+  const pDelay = new Float32Array(count);
+  const pRot = new Float32Array(count);
+  const pLayer = new Float32Array(count);
+
+  let off = 4;
+  for (let i = 0; i < count; i++) {
+    const qx = dv.getInt16(off, true) / 2000.0;
+    const qy = dv.getInt16(off + 2, true) / 2000.0;
+    const qz = dv.getInt16(off + 4, true) / 2000.0;
+    const r = dv.getUint8(off + 6) / 255.0;
+    const g = dv.getUint8(off + 7) / 255.0;
+    const b = dv.getUint8(off + 8) / 255.0;
+    const s = 0.015 + (dv.getUint8(off + 9) / 255.0) * 0.22;
+    const a = dv.getUint8(off + 10) / 255.0;
+    const k = dv.getUint8(off + 11);
+    const sd = dv.getUint8(off + 12) / 255.0;
+    const dl = dv.getUint8(off + 13) / 255.0;
+    const rt = (dv.getUint8(off + 14) / 255.0) * Math.PI * 2;
+    const ly = dv.getUint8(off + 15);
+    off += 16;
+
+    pTarget[i * 3] = qx;
+    pTarget[i * 3 + 1] = qy;
+    pTarget[i * 3 + 2] = qz;
+
+    // Start inside the heart garden far below (relative to portraitGroup at y=12.12)
+    const ht = rand() * Math.PI * 2;
+    const hr = Math.pow(rand(), 0.56) * 0.96;
+    const [hx, hy] = heartPoint(ht, 0.42 * hr);
+    pStart[i * 3] = hx;
+    pStart[i * 3 + 1] = -12.0 + rand() * 0.85;
+    pStart[i * 3 + 2] = -hy;
+
+    // Convert sRGB accurately to LINEAR space for HDR EffectComposer + OutputPass!
+    pColor[i * 3] = Math.pow(r, 2.2);
+    pColor[i * 3 + 1] = Math.pow(g, 2.2);
+    pColor[i * 3 + 2] = Math.pow(b, 2.2);
+
+    pSize[i] = s;
+    pAlpha[i] = a;
+    pKind[i] = k;
+    pSeed[i] = sd;
+    pDelay[i] = dl;
+    pRot[i] = rt;
+    pLayer[i] = ly;
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(pTarget, 3));
+  geo.setAttribute('aStart', new THREE.BufferAttribute(pStart, 3));
+  geo.setAttribute('aColor', new THREE.BufferAttribute(pColor, 3));
+  geo.setAttribute('aSize', new THREE.BufferAttribute(pSize, 1));
+  geo.setAttribute('aAlpha', new THREE.BufferAttribute(pAlpha, 1));
+  geo.setAttribute('aKind', new THREE.BufferAttribute(pKind, 1));
+  geo.setAttribute('aSeed', new THREE.BufferAttribute(pSeed, 1));
+  geo.setAttribute('aDelay', new THREE.BufferAttribute(pDelay, 1));
+  geo.setAttribute('aRot', new THREE.BufferAttribute(pRot, 1));
+  geo.setAttribute('aLayer', new THREE.BufferAttribute(pLayer, 1));
+
+  petalMat = new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    uniforms: {
+      uTime: { value: 0 },
+      uAssemble: { value: 0 },
+      uOpacity: { value: 0 },
+      uPixelRatio: { value: Math.min(window.devicePixelRatio || 1, 2) },
+      uMap: { value: atlasTex },
+      uRippleTime: { value: 99 },
+      uRippleOrigin: { value: new THREE.Vector2(0, 0) },
+    },
+    vertexShader: `
+      attribute vec3 aStart;
+      attribute vec3 aColor;
+      attribute float aSize;
+      attribute float aAlpha;
+      attribute float aKind;
+      attribute float aSeed;
+      attribute float aDelay;
+      attribute float aRot;
+      attribute float aLayer;
+
+      uniform float uTime;
+      uniform float uAssemble;
+      uniform float uPixelRatio;
+      uniform float uRippleTime;
+      uniform vec2 uRippleOrigin;
+
+      varying vec3 vColor;
+      varying float vAlpha;
+      varying float vAngle;
+      varying float vKind;
+      varying float vSparkle;
+
+      float easeInOutCubic(float t) {
+        float k = -2.0 * t + 2.0;
+        return t < 0.5 ? 4.0 * t * t * t : 1.0 - (k * k * k) / 2.0;
+      }
+
+      void main() {
+        float rawP = clamp((uAssemble - aDelay * 0.42) / 0.58, 0.0, 1.0);
+        float p = easeInOutCubic(rawP);
+
+        float swirl = (1.0 - p) * sin(p * 3.14159265);
+        float ang = swirl * (4.6 + aSeed * 5.2);
+        float radBoost = swirl * (1.8 + aSeed * 3.2);
+
+        vec3 pos = mix(aStart, position, p);
+        float cx = cos(ang);
+        float sx = sin(ang);
+        vec2 rotXZ = vec2(pos.x * cx - pos.z * sx, pos.x * sx + pos.z * cx);
+        pos.x = rotXZ.x + cos(ang + aSeed * 6.28) * radBoost * 0.5;
+        pos.z = rotXZ.y + sin(ang + aSeed * 6.28) * radBoost * 0.5;
+        pos.y += swirl * (1.2 + aSeed * 1.4);
+
+        // Living synchronized breathing + floating halo drift
+        float floatMask = smoothstep(0.55, 1.0, p);
+        pos.z += floatMask * (sin(uTime * 0.85 + position.x * 0.72) * 0.08 + cos(uTime * 0.65 + position.y * 0.85) * 0.06);
+        pos.y += floatMask * sin(uTime * 0.62) * 0.025;
+        // Outer halo petals & tiny butterflies drift gracefully in air!
+        if (aLayer > 1.5) {
+          pos.x += floatMask * sin(uTime * 0.48 + aSeed * 18.0) * 0.14;
+          pos.y += floatMask * cos(uTime * 0.58 + aSeed * 21.0) * 0.14;
+        }
+
+        // Safe NaN-free interactive click ripple wave
+        float rd = length(position.xy - uRippleOrigin);
+        float dw = rd - uRippleTime * 5.2;
+        float rw = 0.0;
+        if (uRippleTime < 6.0) {
+          rw = sin(dw * 3.2) * exp(-(dw * dw) * 0.75) * exp(-uRippleTime * 1.1);
+        }
+        pos.z += floatMask * rw * 0.85;
+
+        // Fade the face micro-layer (aLayer == 1) gracefully out once portrait settles
+        // so her high-resolution face shines 100% silky, pure & speckle-free!
+        float faceSettle = (aLayer > 0.5 && aLayer < 1.5) ? mix(1.0, 0.03, smoothstep(0.62, 0.98, p)) : 1.0;
+
+        vSparkle = 0.90 + 0.16 * sin(uTime * (2.0 + aSeed * 4.5) + aSeed * 36.0);
+        vColor = aColor * (0.94 + max(0.0, rw) * 0.35);
+        vAlpha = aAlpha * faceSettle;
+        vKind = aKind;
+        vAngle = aRot + uTime * (aKind > 2.5 ? sin(uTime * 2.0 + aSeed * 10.0) * 0.35 : (0.14 - 0.28 * fract(aSeed * 3.7)));
+
+        vec4 mv = modelViewMatrix * vec4(pos, 1.0);
+        float worldSize = aSize * (1.28 - 0.12 * floatMask + swirl * 0.45);
+        gl_PointSize = clamp(worldSize * 620.0 * uPixelRatio / max(1.2, -mv.z), 2.0, 28.0);
+        gl_Position = projectionMatrix * mv;
+      }
+    `,
+    fragmentShader: `
+      uniform sampler2D uMap;
+      uniform float uOpacity;
+      varying vec3 vColor;
+      varying float vAlpha;
+      varying float vAngle;
+      varying float vKind;
+      varying float vSparkle;
+
+      void main() {
+        vec2 uv = gl_PointCoord - 0.5;
+        float c = cos(vAngle);
+        float s = sin(vAngle);
+        uv = vec2(uv.x * c - uv.y * s, uv.x * s + uv.y * c) + 0.5;
+        if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) discard;
+
+        // Pick 2x2 atlas cell: 0=top-left blossom, 1=top-right petal, 2=bottom-left sparkle, 3=bottom-right butterfly
+        float k = floor(vKind + 0.5);
+        vec2 offset = vec2(0.0, 0.5); // row 0 (top in flipY=true)
+        if (k > 0.5 && k < 1.5) offset = vec2(0.5, 0.5);
+        else if (k > 1.5 && k < 2.5) offset = vec2(0.0, 0.0);
+        else if (k > 2.5) offset = vec2(0.5, 0.0);
+
+        vec4 tex = texture2D(uMap, uv * 0.48 + offset + vec2(0.01));
+        if (tex.a < 0.04) discard;
+        gl_FragColor = vec4(vColor * vSparkle, tex.a * vAlpha * uOpacity);
+      }
+    `,
+  });
+
+  const pts = new THREE.Points(geo, petalMat);
+  pts.frustumCulled = false;
+  portraitGroup.add(pts);
+}
+
+loadPetalParticles().catch((err) => console.warn('Petal buffer load error:', err));
 
 // ---------- INTERACTIVITY (mouse parallax + click ripples) ----------
 const pointer = { x: 0, y: 0, tx: 0, ty: 0 };
@@ -722,11 +850,14 @@ canvas.addEventListener('pointerdown', (e) => {
   );
   raycaster.setFromCamera(ndc, camera);
   if (raycaster.ray.intersectPlane(hitPlane, hitPt)) {
-    petalMat.uniforms.uRippleOrigin.value.set(
-      hitPt.x - portraitGroup.position.x,
-      hitPt.y - portraitGroup.position.y
-    );
-    petalMat.uniforms.uRippleTime.value = 0;
+    const rx = hitPt.x - portraitGroup.position.x;
+    const ry = hitPt.y - portraitGroup.position.y;
+    portraitMat.uniforms.uRippleOrigin.value.set(rx, ry);
+    portraitMat.uniforms.uRippleTime.value = 0;
+    if (petalMat) {
+      petalMat.uniforms.uRippleOrigin.value.set(rx, ry);
+      petalMat.uniforms.uRippleTime.value = 0;
+    }
   }
 });
 
@@ -782,7 +913,7 @@ window.addEventListener('resize', () => {
   renderer.setSize(w, h);
   if (composer) composer.setSize(w, h);
   if (bloomPass) bloomPass.resolution.set(w, h);
-  petalMat.uniforms.uPixelRatio.value = Math.min(window.devicePixelRatio || 1, 2);
+  if (petalMat) petalMat.uniforms.uPixelRatio.value = Math.min(window.devicePixelRatio || 1, 2);
 });
 
 // ---------- CAMERA CHOREOGRAPHY ----------
@@ -931,17 +1062,22 @@ function updateScene(t, elapsed) {
   // Portrait assembly morph (7.6s -> 13.4s)
   const assemble = smooth(7.6, 13.4, t);
   const pOpacity = smooth(7.1, 8.6, t);
-  petalMat.uniforms.uTime.value = elapsed;
-  petalMat.uniforms.uAssemble.value = assemble;
-  petalMat.uniforms.uOpacity.value = pOpacity;
+  if (petalMat) {
+    petalMat.uniforms.uTime.value = elapsed;
+    petalMat.uniforms.uAssemble.value = assemble;
+    petalMat.uniforms.uOpacity.value = pOpacity;
+  }
+  portraitMat.uniforms.uTime.value = elapsed;
+  portraitMat.uniforms.uReveal.value = smooth(9.4, 13.2, t);
+  portraitMat.uniforms.uOpacity.value = smooth(9.3, 11.4, t);
 
   // Soft delicate bloom during portrait so eyes, hibiscus & smile stay jewel-crisp!
   if (bloomPass) {
-    bloomPass.strength = lerp(0.32, 0.20, smooth(10.0, 13.6, t));
+    bloomPass.strength = lerp(0.32, 0.16, smooth(10.0, 13.6, t));
   }
 
-  // Soft ambient halo behind her pure 9,000-petal floating portrait!
-  auraMat.opacity = smooth(9.5, 13.5, t) * (0.42 + 0.08 * Math.sin(elapsed * 0.8));
+  // Soft ambient halo behind her high-res flower & butterfly portrait!
+  auraMat.opacity = smooth(9.5, 13.5, t) * (0.40 + 0.08 * Math.sin(elapsed * 0.8));
 
   // Gentle floating tilt following mouse
   portraitGroup.rotation.y = pointer.x * 0.095;
@@ -978,7 +1114,8 @@ function animate() {
   if (autoPlay && sceneTime < DURATION) {
     sceneTime = Math.min(DURATION, sceneTime + dt);
   }
-  petalMat.uniforms.uRippleTime.value += dt;
+  portraitMat.uniforms.uRippleTime.value += dt;
+  if (petalMat) petalMat.uniforms.uRippleTime.value += dt;
 
   updateScene(sceneTime, totalElapsed);
 
