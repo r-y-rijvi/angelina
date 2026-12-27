@@ -1,12 +1,13 @@
 # Angelina — *every flower led me to you*
 
-An interactive 3D Three.js tribute website: spiral down from a starry night sky into a glowing heart-shaped garden of 3,700+ blossoms, glide past luminous white daisies and a golden rose, rise with a vortex of iridescent butterflies under the full moon, and watch 9,000 floating flower petals swirl together into Angelina's portrait beneath the line *"every flower led me to you."*
+An interactive 3D Three.js tribute website: spiral seamlessly down from a starry night sky into a moonlit heart-shaped bed of ~5,200 flowers, glide past luminous ivory daisies and a golden-amber rose, rise with a vortex of iridescent butterflies under the full moon, and watch 24,000 floating blossoms, petals, and tiny butterflies form Angelina's portrait beneath the line *"every flower led me to you."*
 
 ## Features
 
-- **Moonlit Heart-Shaped Flower Bed** — ~5,200 depth-sorted, cupped 3D blossoms across 8 painterly 512 px flower textures (ivory daisies, baby's-breath clusters, golden-amber roses, blush peonies, magenta dahlias, orchid cosmos, sapphire anemones, and coral poppies) nestled in a soft silvery-lavender moonlit mist halo.
-- **Iridescent Flapping Butterflies** — 220 animated stained-glass neon butterflies soaring above the garden, rising in a moonlit vortex, and gently framing her portrait.
-- **High-Res Flower & Butterfly Portrait** — Seamless 1200 px floral tapestry (`assets/her_floral.png`) layered with 24,000 living 3D blossoms, rose petals, sparkles, and miniature butterflies (`data/petals.bin`) via a custom 2×2 GLSL sprite atlas, synchronized radial bloom reveal, gentle breathing waves, mouse parallax, and click ripples.
+- **Moonlit Heart-Shaped Flower Bed** — ~5,200 depth-sorted, cupped 3D blossoms across 8 painterly 512 px flower textures nestled in a silvery-lavender moonlit mist halo. Hover to breeze & illuminate flowers, click to trigger an expanding wave ripple & pollen burst, drag to orbit, and scroll or pinch to zoom right into the flowers.
+- **Iridescent Flapping Butterflies** — 180 animated stained-glass neon butterflies soaring above the garden, rising in a moonlit vortex, swirling playfully around your cursor, and framing her portrait.
+- **Full-Flower Angelina Portrait** — Her entire face, hair, collar, and shoulders are woven from glowing blossoms and miniature butterflies (preserving her crisp white-and-crimson hibiscus) over darker colorful jewel-tone hair, synced with 24,000 living 3D particles (`data/petals.bin`). Touch any spot on her portrait to send a localized floral wave radiating outward before settling smoothly back into place!
+- **One-Time Continuous Journey** — Flows seamlessly on opening along a continuous spline with zero pauses between scenes, then rests gently for free interactive exploration across **Garden**, **Blooms**, **Sky**, and **Her** (with Play/Pause and Replay controls).
 - **Optional Generative Music Box** — Toggle soft Web Audio chimes and warm ambient pad via the sound button.
 - **Chapter Navigation & Replay** — Jump smoothly between **Garden**, **Blooms**, **Sky**, and **Her**, or replay the full sequence anytime.
 

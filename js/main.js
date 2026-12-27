@@ -17,11 +17,23 @@ import {
 import { DreamAudio } from './audio.js';
 
 // ---------- TIMELINE (seconds) ----------
-const DURATION = 16.5;
-const T_GARDEN_END = 3.0;
-const T_BLOOMS_END = 6.3;
-const T_SKY_END = 9.4;
-const T_PORTRAIT_READY = 13.8;
+const DURATION = 15.6;
+const CAM_END = 14.2;
+
+// Resting timestamps when user jumps to a chapter tab to play & interact
+const CHAPTER_TIMES = {
+  garden: 0.0,
+  blooms: 5.2,
+  sky: 8.6,
+  her: 15.2,
+};
+
+const STAGE_HINTS = {
+  garden: 'move/click flowers · drag to orbit · scroll or pinch to zoom',
+  blooms: 'tap roses & daisies · drag to orbit · scroll or pinch to zoom',
+  sky: 'move your cursor to swirl the moonlit butterflies',
+  her: 'touch any part of her portrait for a floral wave',
+};
 
 const clamp01 = (x) => Math.max(0, Math.min(1, x));
 const smooth = (a, b, x) => {
@@ -34,6 +46,19 @@ const easeInOutCubic = (x) => {
   return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
 };
 const lerp = (a, b, t) => a + (b - a) * t;
+
+// Smooth C1-continuous pace curve with ZERO internal pauses (matched slope at s = 0.70!)
+function glideProgress(t) {
+  const s = clamp01(t / CAM_END);
+  if (s <= 0.7) return s * 1.15;
+  return 1 - 0.195 * Math.pow((1 - s) / 0.3, 1.77);
+}
+
+// Localized wave timing: expands softly outward from touch point, then settles back (~2.4s total)
+const WAVE_DURATION = 2.4;
+function waveActiveAmount(elapsed) {
+  return elapsed >= 0 && elapsed < WAVE_DURATION ? 1 : 0;
+}
 
 // Exact heart curve
 function heartPoint(t, scale = 0.42) {
@@ -56,8 +81,12 @@ const rand = () => {
 // ---------- DOM ----------
 const canvas = document.getElementById('scene-canvas');
 const dedicationEl = document.getElementById('dedication');
+const hintEl = document.getElementById('hint');
 const progressFill = document.getElementById('progress-fill');
 const controlsEl = document.getElementById('controls');
+const btnPlay = document.getElementById('btn-play');
+const iconPause = document.getElementById('icon-pause');
+const iconPlay = document.getElementById('icon-play');
 const btnReplay = document.getElementById('btn-replay');
 const btnSound = document.getElementById('btn-sound');
 const iconMuted = document.getElementById('icon-muted');
@@ -88,8 +117,6 @@ const camera = new THREE.PerspectiveCamera(
   0.1,
   240
 );
-camera.position.set(0, 22, 11);
-camera.lookAt(0, 0, 0);
 
 // ---------- POST-PROCESSING (soft dreamy bloom) ----------
 let composer = null;
@@ -99,9 +126,9 @@ try {
   composer.addPass(new RenderPass(scene, camera));
   bloomPass = new UnrealBloomPass(
     new THREE.Vector2(window.innerWidth, window.innerHeight),
-    0.34, // gentle dreamy glow only on true highlights!
+    0.34,
     0.45,
-    0.84  // high threshold prevents white clipping across face, daisies & moon!
+    0.84
   );
   composer.addPass(bloomPass);
   composer.addPass(new OutputPass());
@@ -116,7 +143,7 @@ const warmKey = new THREE.PointLight('#ffd299', 2.2, 42);
 warmKey.position.set(0, 7, 2);
 scene.add(warmKey);
 
-// ---------- SKY DOME (subtle cosmic violet/indigo gradient) ----------
+// ---------- SKY DOME ----------
 const skyGeo = new THREE.SphereGeometry(140, 32, 24);
 const skyMat = new THREE.ShaderMaterial({
   side: THREE.BackSide,
@@ -145,7 +172,6 @@ const skyMat = new THREE.ShaderMaterial({
       float h = clamp(d.y * 0.5 + 0.5, 0.0, 1.0);
       vec3 col = mix(uColorBot, uColorMid, smoothstep(0.15, 0.55, h));
       col = mix(col, uColorTop, smoothstep(0.55, 0.96, h));
-      // Subtle soft nebula veil
       float neb = sin(d.x * 4.5 + uTime * 0.04) * cos(d.z * 3.8 - uTime * 0.03);
       col += vec3(0.08, 0.02, 0.14) * smoothstep(0.1, 0.9, neb * 0.5 + 0.5) * smoothstep(0.25, 0.75, h);
       gl_FragColor = vec4(col, 1.0);
@@ -238,11 +264,21 @@ moon.position.set(1.2, 23, -36);
 moon.scale.set(22, 22, 1);
 scene.add(moon);
 
-// ---------- HEART GARDEN GROUP (~5,200 depth-sorted 3D cupped moonlit blossoms!) ----------
+// ---------- INTERACTIVE HEART GARDEN (~5,200 depth-sorted cupped moonlit flowers!) ----------
 const gardenGroup = new THREE.Group();
 scene.add(gardenGroup);
 
-// Ethereal silvery-lavender moonlit meadow mist halo around the heart garden bed
+// Shared interactive shader uniforms for ALL flowers
+const flowerShared = {
+  uTime: { value: 0 },
+  uOpacity: { value: 1.0 },
+  uCursor: { value: new THREE.Vector2(999, 999) },
+  uCursorActive: { value: 0 },
+  uRippleOrigin: { value: new THREE.Vector2(0, 0) },
+  uRippleTime: { value: 99 },
+};
+
+// Silvery-lavender moonlit meadow mist halo around the heart garden bed
 const mistGeo = new THREE.PlaneGeometry(46, 42);
 mistGeo.rotateX(-Math.PI / 2);
 const mistMat = new THREE.ShaderMaterial({
@@ -268,12 +304,12 @@ const mistMat = new THREE.ShaderMaterial({
       float d = length(p * vec2(0.92, 1.05));
       float mist = smoothstep(1.05, 0.12, d);
       float drift = 0.85 + 0.15 * sin(p.x * 3.8 + uTime * 0.25) * cos(p.y * 3.4 - uTime * 0.18);
-      // Silvery moonlit indigo-lavender outer glow deepening near the heart bed
       vec3 outerCol = vec3(0.06, 0.05, 0.16);
       vec3 innerCol = vec3(0.18, 0.13, 0.34);
       vec3 col = mix(outerCol, innerCol, smoothstep(0.9, 0.2, d)) * drift;
-      // Soft moonlight sheen falling across the upper lobe of the garden
-      float beam = exp(-pow(p.x - 0.12, 2.0) * 3.2 - pow(p.y - 0.38, 2.0) * 2.4);
+      float bx = p.x - 0.12;
+      float by = p.y - 0.38;
+      float beam = exp(-(bx * bx) * 3.2 - (by * by) * 2.4);
       col += vec3(0.16, 0.18, 0.30) * beam;
       gl_FragColor = vec4(col, mist * 0.62 * uOpacity);
     }
@@ -283,9 +319,7 @@ const mistMesh = new THREE.Mesh(mistGeo, mistMat);
 mistMesh.position.y = -0.32;
 gardenGroup.add(mistMesh);
 
-// Lush velvet mossy heart bed tucked cleanly inside the ivory daisy border
-// NOTE: bedMesh uses rotation.x = -Math.PI/2 which maps local (x, y) -> world (x, 0, -y),
-// so use (hx, hy) here to align 100% EXACTLY with flowers at (hx, y, -hy)!
+// Velvet mossy heart bed aligned 100% inside ivory daisy border
 const heartShape = new THREE.Shape();
 for (let i = 0; i <= 160; i++) {
   const t = (i / 160) * Math.PI * 2;
@@ -305,26 +339,24 @@ bedMesh.rotation.x = -Math.PI / 2;
 bedMesh.position.y = -0.14;
 gardenGroup.add(bedMesh);
 
-// 8 Gorgeous Moonlit Painterly Flower Varieties (512x512 crisp shaded textures!)
+// 8 Painterly Moonlit Flower Textures (512x512)
 const flowerTextures = [
-  createDaisyTexture(512, '#faf8ff', '#c6bee2', '#ffcb40'),                                 // 0: moonlight ivory daisy
-  createRoseTexture(512, '#fff5d2', '#ffb13c', '#b83e18', '#fff0d6'),                       // 1: golden-amber garden rose
-  createRoseTexture(512, '#ffeaf4', '#ff64aa', '#8e144e', '#ffd8eb'),                       // 2: blush-pink velvet peony
-  createBlossomTexture(512, 12, '#ffaad6', '#cc1b74', '#400626', '#ffde64'),                // 3: deep magenta dahlia
-  createBlossomTexture(512, 9, '#e9d2ff', '#9c40ec', '#2e0854', '#ffd868'),                 // 4: electric orchid cosmos
-  createBlossomTexture(512, 10, '#cadfff', '#3b6fe6', '#101d5c', '#ffe47a'),                // 5: twilight sapphire anemone
-  createBlossomTexture(512, 6, '#ffe2d2', '#f26242', '#6a121c', '#ffd964'),                 // 6: soft peach-coral poppy
-  createClusterTexture(512),                                                                 // 7: moonlight baby's-breath
+  createDaisyTexture(512, '#faf8ff', '#c6bee2', '#ffcb40'),
+  createRoseTexture(512, '#fff5d2', '#ffb13c', '#b83e18', '#fff0d6'),
+  createRoseTexture(512, '#ffeaf4', '#ff64aa', '#8e144e', '#ffd8eb'),
+  createBlossomTexture(512, 12, '#ffaad6', '#cc1b74', '#400626', '#ffde64'),
+  createBlossomTexture(512, 9, '#e9d2ff', '#9c40ec', '#2e0854', '#ffd868'),
+  createBlossomTexture(512, 10, '#cadfff', '#3b6fe6', '#101d5c', '#ffe47a'),
+  createBlossomTexture(512, 6, '#ffe2d2', '#f26242', '#6a121c', '#ffd964'),
+  createClusterTexture(512),
 ];
 
-// Build flower instances grouped by texture — ALL properly depth-buffered (`depthWrite: true`)!
 const flowerBuckets = flowerTextures.map(() => []);
-
 function addFlower(bucketIdx, x, y, z, scale, tiltX, tiltZ, rotY, tintColor, seed) {
   flowerBuckets[bucketIdx].push({ x, y, z, scale, tiltX, tiltZ, rotY, tintColor, seed });
 }
 
-// 1. Plush double-layered MOONLIT IVORY DAISY & PEARL border sculpting the heart!
+// 1. Double-layered moonlit ivory daisy & baby's-breath border
 const BORDER_COUNT = 1020;
 for (let i = 0; i < BORDER_COUNT; i++) {
   const t = (i / BORDER_COUNT) * Math.PI * 2 + (rand() - 0.5) * 0.018;
@@ -341,7 +373,7 @@ for (let i = 0; i < BORDER_COUNT; i++) {
   addFlower(useCluster ? 7 : 0, hx, y, -hy, s, (rand() - 0.5) * 0.56, (rand() - 0.5) * 0.56, rand() * Math.PI * 2, col, rand());
 }
 
-// 2. Dense overflowing velvet moonlit flower meadow (~4,100 blossoms — perfectly mixed colors!)
+// 2. Dense overflowing velvet moonlit meadow (~4,100 blossoms)
 const INNER_COUNT = 4100;
 for (let i = 0; i < INNER_COUNT; i++) {
   const t = rand() * Math.PI * 2;
@@ -350,26 +382,24 @@ for (let i = 0; i < INNER_COUNT; i++) {
   const z = -hy;
   const p = rand();
   let bucket = 2;
-  if (p < 0.21) bucket = 2;       // blush-pink velvet peony
-  else if (p < 0.38) bucket = 3;  // deep magenta dahlia
-  else if (p < 0.53) bucket = 4;  // electric orchid cosmos
-  else if (p < 0.66) bucket = 5;  // twilight sapphire anemone
-  else if (p < 0.77) bucket = 0;  // moonlight ivory daisy
-  else if (p < 0.87) bucket = 1;  // golden-amber rose
-  else if (p < 0.94) bucket = 6;  // coral-peach poppy
-  else bucket = 7;                // delicate baby's-breath sparkles
+  if (p < 0.21) bucket = 2;
+  else if (p < 0.38) bucket = 3;
+  else if (p < 0.53) bucket = 4;
+  else if (p < 0.66) bucket = 5;
+  else if (p < 0.77) bucket = 0;
+  else if (p < 0.87) bucket = 1;
+  else if (p < 0.94) bucket = 6;
+  else bucket = 7;
 
-  // Lush mounded meadow topography (gentle hills & soft shadow valleys!)
   const mound = (1 - r * r) * 0.38 + Math.sin(hx * 0.8 + z * 0.7) * 0.08;
   const y = 0.04 + mound + rand() * 0.46;
   const s = (bucket === 7 ? 0.38 : 0.42) + rand() * 0.58;
-  // Silvery moonlight wash on upper lobe deepening into rich velvet shadows toward the tip
   const moonLit = 0.56 + 0.22 * (1.0 - r) + 0.14 * Math.max(0, -z * 0.16);
   const col = new THREE.Color(moonLit * 0.95, moonLit * 0.92, Math.min(1.0, moonLit * 1.06));
   addFlower(bucket, hx, y, z, s, (rand() - 0.5) * 0.62, (rand() - 0.5) * 0.62, rand() * Math.PI * 2, col, rand());
 }
 
-// 3. Hero big moonlit daisies & lush golden-amber rose along the Chapter 2 glide path!
+// 3. Hero big moonlit daisies & golden-amber rose along the Blooms glide path
 const heroDaisies = [
   [-1.05, 0.72, 2.35, 1.38],
   [0.18, 0.80, 2.65, 1.48],
@@ -381,23 +411,19 @@ const heroDaisies = [
 heroDaisies.forEach(([x, y, z, s]) => {
   addFlower(0, x, y, z, s, 0.24 + (rand() - 0.5) * 0.18, (rand() - 0.5) * 0.22, rand() * Math.PI * 2, new THREE.Color('#fafaff'), rand());
 });
-// Hero Golden-Amber Rose cluster & companion velvet peonies (00:05 video moment!)
 addFlower(1, -0.35, 1.05, -0.70, 2.15, 0.42, -0.14, 0.35, new THREE.Color('#fff4d8'), 0.2);
 addFlower(1, 1.38, 0.78, -1.62, 1.48, 0.36, 0.12, 1.2, new THREE.Color('#ffe8bc'), 0.5);
 addFlower(2, -1.55, 0.86, -1.08, 1.42, 0.34, -0.16, 2.1, new THREE.Color('#ffdce9'), 0.8);
 addFlower(4, 0.92, 0.80, -2.05, 1.36, 0.34, 0.14, 0.8, new THREE.Color('#ecd8ff'), 0.4);
 addFlower(3, -0.95, 0.76, -1.85, 1.28, 0.32, -0.12, 1.6, new THREE.Color('#ffc4e2'), 0.6);
 
-// Gently cupped 3D flower disc geometry (gives REAL sculptural curve from low angles!)
 function createCuppedFlowerGeo() {
   const geo = new THREE.PlaneGeometry(1, 1, 6, 6);
   const pos = geo.attributes.position;
   for (let i = 0; i < pos.count; i++) {
     const x = pos.getX(i);
     const y = pos.getY(i);
-    const r2 = x * x + y * y;
-    // Soft upward bowl curl on petal tips!
-    pos.setZ(i, r2 * 0.32);
+    pos.setZ(i, (x * x + y * y) * 0.32);
   }
   geo.rotateX(-Math.PI / 2);
   geo.computeVertexNormals();
@@ -411,19 +437,95 @@ let flowersFading = false;
 const dummy = new THREE.Object3D();
 flowerBuckets.forEach((items, bIdx) => {
   if (!items.length) return;
-  // Rich velvety cutout alphaTest=0.62 eliminates 1px dark anti-aliased edge fringes cleanly!
-  const mat = new THREE.MeshBasicMaterial({
-    map: flowerTextures[bIdx],
-    alphaTest: 0.62,
+  const mat = new THREE.ShaderMaterial({
+    side: THREE.DoubleSide,
     transparent: false,
     depthWrite: true,
     depthTest: true,
-    side: THREE.DoubleSide,
+    uniforms: {
+      uMap: { value: flowerTextures[bIdx] },
+      uTime: flowerShared.uTime,
+      uOpacity: flowerShared.uOpacity,
+      uCursor: flowerShared.uCursor,
+      uCursorActive: flowerShared.uCursorActive,
+      uRippleOrigin: flowerShared.uRippleOrigin,
+      uRippleTime: flowerShared.uRippleTime,
+    },
+    vertexShader: `
+      uniform float uTime;
+      uniform vec2 uCursor;
+      uniform float uCursorActive;
+      uniform vec2 uRippleOrigin;
+      uniform float uRippleTime;
+
+      varying vec2 vUv;
+      varying vec3 vColor;
+      varying float vGlow;
+
+      void main() {
+        vUv = uv;
+        // Convert instanceColor to linear-safe tint
+        #ifdef USE_INSTANCING_COLOR
+          vColor = instanceColor;
+        #else
+          vColor = vec3(1.0);
+        #endif
+
+        vec3 instCenter = vec3(instanceMatrix[3][0], instanceMatrix[3][1], instanceMatrix[3][2]);
+        float seed = fract(sin(dot(instCenter.xz, vec2(12.9898, 78.233))) * 43758.5453);
+
+        // Gentle constant moonlit meadow breeze
+        float breeze = sin(uTime * 1.45 + instCenter.x * 0.62 + instCenter.z * 0.48 + seed * 6.28) * 0.05;
+
+        // Interactive hover breeze: flowers lift, bloom larger, tilt away & shimmer!
+        vec2 toCursor = instCenter.xz - uCursor;
+        float cd = length(toCursor);
+        float hover = exp(-(cd * cd) / 3.6) * uCursorActive;
+
+        // Expanding click ripple wave across the entire heart bed!
+        float rd = length(instCenter.xz - uRippleOrigin);
+        float rWave = 0.0;
+        if (uRippleTime < 4.5) {
+          float dw = rd - uRippleTime * 5.6;
+          rWave = sin(dw * 2.8) * exp(-(dw * dw) * 0.48) * exp(-uRippleTime * 0.72);
+        }
+
+        // Local scale pulse on hover or ripple wave
+        float boost = 1.0 + hover * 0.28 + max(0.0, rWave) * 0.22;
+        vec3 localPos = position * boost;
+        // Gentle tilt away from cursor
+        if (hover > 0.01) {
+          vec2 pushDir = normalize(toCursor + vec2(0.0001));
+          localPos.x += pushDir.x * localPos.y * hover * 0.8 + pushDir.x * hover * 0.16;
+          localPos.z += pushDir.y * localPos.y * hover * 0.8 + pushDir.y * hover * 0.16;
+        }
+
+        vec4 worldPos = modelMatrix * instanceMatrix * vec4(localPos, 1.0);
+        worldPos.y += breeze + hover * 0.46 + rWave * 0.68;
+
+        vGlow = hover * 0.48 + max(0.0, rWave) * 0.52;
+        gl_Position = projectionMatrix * viewMatrix * worldPos;
+      }
+    `,
+    fragmentShader: `
+      uniform sampler2D uMap;
+      uniform float uOpacity;
+      varying vec2 vUv;
+      varying vec3 vColor;
+      varying float vGlow;
+
+      void main() {
+        vec4 tex = texture2D(uMap, vUv);
+        if (tex.a < 0.62) discard;
+        // Silvery-warm magical glow boost on touched flowers!
+        vec3 col = tex.rgb * vColor * (1.0 + vGlow * 0.45) + vec3(0.22, 0.14, 0.30) * vGlow * 0.32;
+        gl_FragColor = vec4(col, tex.a * uOpacity);
+      }
+    `,
   });
 
   const inst = new THREE.InstancedMesh(flowerGeo, mat, items.length);
   const colorArr = new THREE.Color();
-
   items.forEach((f, i) => {
     dummy.position.set(f.x, f.y, f.z);
     dummy.rotation.set(f.tiltX, f.rotY, f.tiltZ);
@@ -500,15 +602,88 @@ const pollenMat = new THREE.ShaderMaterial({
   `,
   vertexColors: true,
 });
-const pollenPoints = new THREE.Points(pollenGeo, pollenMat);
-gardenGroup.add(pollenPoints);
+gardenGroup.add(new THREE.Points(pollenGeo, pollenMat));
 
-// ---------- IRIDESCENT NEON BUTTERFLIES (180 saturated jewel-tone flapping butterflies!) ----------
+// Interactive click sparkle burst pool (rises magically when clicking flowers!)
+const BURST_MAX = 240;
+const burstPos = new Float32Array(BURST_MAX * 3);
+const burstVel = new Float32Array(BURST_MAX * 3);
+const burstCol = new Float32Array(BURST_MAX * 3);
+const burstLife = new Float32Array(BURST_MAX);
+let burstHead = 0;
+const burstGeo = new THREE.BufferGeometry();
+burstGeo.setAttribute('position', new THREE.BufferAttribute(burstPos, 3));
+burstGeo.setAttribute('color', new THREE.BufferAttribute(burstCol, 3));
+burstGeo.setAttribute('aLife', new THREE.BufferAttribute(burstLife, 1));
+const burstMat = new THREE.ShaderMaterial({
+  transparent: true,
+  depthWrite: false,
+  blending: THREE.AdditiveBlending,
+  uniforms: { uMap: { value: glowDotTex } },
+  vertexShader: `
+    attribute float aLife;
+    varying vec3 vColor;
+    varying float vLife;
+    void main() {
+      vColor = color;
+      vLife = aLife;
+      vec4 mv = modelViewMatrix * vec4(position, 1.0);
+      gl_PointSize = max(0.0, aLife * 14.0 * (12.0 / max(1.5, -mv.z)));
+      gl_Position = projectionMatrix * mv;
+    }
+  `,
+  fragmentShader: `
+    uniform sampler2D uMap;
+    varying vec3 vColor;
+    varying float vLife;
+    void main() {
+      if (vLife <= 0.01) discard;
+      vec4 t = texture2D(uMap, gl_PointCoord);
+      gl_FragColor = vec4(vColor, t.a * vLife);
+    }
+  `,
+  vertexColors: true,
+});
+const burstPoints = new THREE.Points(burstGeo, burstMat);
+burstPoints.frustumCulled = false;
+scene.add(burstPoints);
+
+const burstPalette = [
+  new THREE.Color('#ffd87a'),
+  new THREE.Color('#ff8ad4'),
+  new THREE.Color('#c298ff'),
+  new THREE.Color('#9ceaff'),
+  new THREE.Color('#ffffff'),
+];
+function spawnSparkleBurst(x, y, z, count = 42, spread = 2.6) {
+  for (let n = 0; n < count; n++) {
+    const idx = burstHead % BURST_MAX;
+    burstHead++;
+    burstPos[idx * 3] = x + (Math.random() - 0.5) * 0.4;
+    burstPos[idx * 3 + 1] = y + Math.random() * 0.25;
+    burstPos[idx * 3 + 2] = z + (Math.random() - 0.5) * 0.4;
+    const ang = Math.random() * Math.PI * 2;
+    const spd = (0.4 + Math.random() * 1.1) * spread;
+    burstVel[idx * 3] = Math.cos(ang) * spd;
+    burstVel[idx * 3 + 1] = 1.6 + Math.random() * 2.8;
+    burstVel[idx * 3 + 2] = Math.sin(ang) * spd;
+    const c = burstPalette[n % burstPalette.length];
+    burstCol[idx * 3] = c.r;
+    burstCol[idx * 3 + 1] = c.g;
+    burstCol[idx * 3 + 2] = c.b;
+    burstLife[idx] = 0.85 + Math.random() * 0.55;
+  }
+  burstGeo.attributes.position.needsUpdate = true;
+  burstGeo.attributes.color.needsUpdate = true;
+  burstGeo.attributes.aLife.needsUpdate = true;
+}
+
+// ---------- IRIDESCENT BUTTERFLIES (180 jewel-toned flapping butterflies!) ----------
 const wingPalettes = [
-  ['#a8f8ff', '#1ed4ff', '#3858e8', '#781ee0'], // sapphire / electric cyan / violet
-  ['#ffd4f0', '#ff2e9c', '#981ee8', '#340ea8'], // rich magenta / orchid / indigo
-  ['#ffeec4', '#ffb82e', '#eb4422', '#b81068'], // gold / coral / ruby
-  ['#ccf8ff', '#28d8f0', '#e848b8', '#f0a830'], // iridescent prism
+  ['#a8f8ff', '#1ed4ff', '#3858e8', '#781ee0'],
+  ['#ffd4f0', '#ff2e9c', '#981ee8', '#340ea8'],
+  ['#ffeec4', '#ffb82e', '#eb4422', '#b81068'],
+  ['#ccf8ff', '#28d8f0', '#e848b8', '#f0a830'],
 ];
 const wingMaterials = wingPalettes.map(
   (pal) =>
@@ -517,7 +692,7 @@ const wingMaterials = wingPalettes.map(
       transparent: true,
       depthWrite: false,
       side: THREE.DoubleSide,
-      opacity: 0.88,
+      opacity: 0.9,
     })
 );
 const rightWingGeo = new THREE.PlaneGeometry(0.42, 0.42);
@@ -538,7 +713,6 @@ for (let i = 0; i < BUTTERFLY_COUNT; i++) {
   const lw = new THREE.Mesh(leftWingGeo, mat);
   root.add(rw, lw);
 
-  // Starting position distributed over heart garden
   const t = rand() * Math.PI * 2;
   const r = Math.pow(rand(), 0.65) * 1.05;
   const [hx, hy] = heartPoint(t, 0.44 * r);
@@ -546,17 +720,19 @@ for (let i = 0; i < BUTTERFLY_COUNT; i++) {
   const scale = i < 16 ? 0.95 + rand() * 0.72 : 0.42 + rand() * 0.58;
   root.scale.setScalar(scale);
 
-  // Final orbit framing the OUTER ring around Angelina's portrait (never crossing her face!)
   const pAng = rand() * Math.PI * 2;
   const sideSign = i % 2 === 0 ? 1 : -1;
   const pRad = 4.2 + rand() * 3.0;
   const pY = (rand() - 0.44) * 5.0;
   const pZ = -0.5 - rand() * 1.4;
 
-  // Vortex spiral attributes
   const vRad = 0.8 + rand() * 6.5;
   const vAngle0 = rand() * Math.PI * 2;
   const vHeight = 1.2 + rand() * 14.5;
+
+  // Deterministic outward burst direction for portrait click-to-scatter!
+  const bAng = rand() * Math.PI * 2;
+  const bDist = 4.5 + rand() * 5.0;
 
   butterflies.push({
     root,
@@ -568,27 +744,33 @@ for (let i = 0; i < BUTTERFLY_COUNT; i++) {
     vRad,
     vAngle0,
     vHeight,
-    px: Math.cos(pAng) * pRad,
-    py: pY,
-    pz: pZ,
     pAng,
     pRad,
+    py: pY,
+    pz: pZ,
     sideSign,
     pSpeed: (0.14 + rand() * 0.25) * (rand() < 0.5 ? 1 : -1),
     flapSpeed: 9 + rand() * 9,
     flapPhase: rand() * Math.PI * 2,
     isHero: i < 16,
     baseScale: scale,
+    // Interactive nudge offset (decays smoothly back to zero)
+    ox: 0,
+    oy: 0,
+    oz: 0,
+    // Scatter burst vector
+    sx: Math.cos(bAng) * bDist,
+    sy: Math.sin(bAng) * bDist * 0.75 + 0.6,
+    sz: (rand() - 0.3) * 4.5,
   });
   butterflyGroup.add(root);
 }
 
-// ---------- ANGELINA'S HIGH-RES SEAMLESS FLOWER & BUTTERFLY PORTRAIT ----------
+// ---------- ANGELINA'S FULL-FLOWER & BUTTERFLY PORTRAIT ----------
 const portraitGroup = new THREE.Group();
 portraitGroup.position.set(0, 12.12, 0);
 scene.add(portraitGroup);
 
-// Soft pearlescent aura halo behind the portrait
 const auraMat = new THREE.MeshBasicMaterial({
   map: createPortraitGlowTexture(512),
   transparent: true,
@@ -600,9 +782,6 @@ const auraMesh = new THREE.Mesh(new THREE.PlaneGeometry(11.8, 10.2), auraMat);
 auraMesh.position.set(0, 0.0, -0.75);
 portraitGroup.add(auraMesh);
 
-// Layer A: High-resolution seamless flower & butterfly tapestry (1200x1028 RGBA)
-// Exact spatial match with data/petals.bin:
-//   scale_w = 6.25 / 1028, width = 1200 * scale_w = 7.2957, height = 6.25, centerY = -0.1875
 const P_HEIGHT = 6.25;
 const P_WIDTH = P_HEIGHT * (1200 / 1028);
 const portraitGeo = new THREE.PlaneGeometry(P_WIDTH, P_HEIGHT, 48, 40);
@@ -615,12 +794,14 @@ const portraitMat = new THREE.ShaderMaterial({
     uTime: { value: 0 },
     uReveal: { value: 0 },
     uOpacity: { value: 0 },
+    uScatter: { value: 0 },
+    uScatterOrigin: { value: new THREE.Vector2(0, 0) },
     uRippleTime: { value: 99 },
     uRippleOrigin: { value: new THREE.Vector2(0, 0) },
   },
   vertexShader: `
     uniform float uTime;
-    uniform float uReveal;
+    uniform float uScatter;
     uniform float uRippleTime;
     uniform vec2 uRippleOrigin;
     varying vec2 vUv;
@@ -631,18 +812,23 @@ const portraitMat = new THREE.ShaderMaterial({
       vUv = uv;
       vLocal = position.xy;
       vec3 pos = position;
-      // Gentle living wave synchronized with the 24,000 floating petals!
       pos.z += sin(uTime * 0.85 + pos.x * 0.72) * 0.08 + cos(uTime * 0.65 + pos.y * 0.85) * 0.06;
       pos.y += sin(uTime * 0.62) * 0.025;
 
+      // Expanding localized wave ripple ONLY around the touched spot (rest of portrait stays untouched!)
       float rd = length(position.xy - uRippleOrigin);
-      float dw = rd - uRippleTime * 5.2;
-      float rw = 0.0;
-      if (uRippleTime < 6.0) {
-        rw = sin(dw * 3.2) * exp(-(dw * dw) * 0.75) * exp(-uRippleTime * 1.1);
+      if (uRippleTime < 2.6) {
+        float waveR = uRippleTime * 1.45;
+        float distFade = exp(-(rd * rd) / 3.6);
+        float cw = (rd - waveR) / 0.55;
+        float crest = exp(-(cw * cw));
+        float timeFade = smoothstep(0.0, 0.10, uRippleTime) * (1.0 - smoothstep(1.65, 2.5, uRippleTime));
+        float wave = crest * distFade * timeFade;
+        pos.z += wave * 0.58;
+        vRipple = wave;
+      } else {
+        vRipple = 0.0;
       }
-      pos.z += rw * 0.65;
-      vRipple = max(0.0, rw);
       gl_Position = projectionMatrix * modelViewMatrix * vec4(pos, 1.0);
     }
   `,
@@ -652,6 +838,8 @@ const portraitMat = new THREE.ShaderMaterial({
     uniform float uTime;
     uniform float uReveal;
     uniform float uOpacity;
+    uniform float uRippleTime;
+    uniform vec2 uRippleOrigin;
     varying vec2 vUv;
     varying vec2 vLocal;
     varying float vRipple;
@@ -661,16 +849,30 @@ const portraitMat = new THREE.ShaderMaterial({
       vec4 tex = texture2D(uMap, vUv);
       if (tex.a < 0.01) discard;
 
-      // Soft radial bloom reveal centered right on Angelina's eyes & smile!
+      // Smooth radial bloom reveal centered on her smile & eyes
       vec2 faceCenter = vec2(0.56, 0.56);
       float dist = length((vUv - faceCenter) * vec2(1.05, 1.0));
       float waveEdge = uReveal * 1.15 - 0.12;
       float revealAlpha = 1.0 - smoothstep(waveEdge - 0.22, waveEdge + 0.12, dist);
 
-      // Gentle fairy shimmer & interactive click wave glow (zero white clipping!)
+      // Localized wave shimmer & soft partial parting ONLY inside the traveling wave ring!
+      float localLift = 1.0;
+      if (uRippleTime < 2.6) {
+        float rd = length(vLocal - uRippleOrigin);
+        float waveR = uRippleTime * 1.45;
+        float distFade = exp(-(rd * rd) / 3.2);
+        float cw = (rd - waveR) / 0.42;
+        float crest = exp(-(cw * cw));
+        float timeFade = smoothstep(0.0, 0.08, uRippleTime) * (1.0 - smoothstep(1.4, 2.4, uRippleTime));
+        // Only softly parts ~68% right under the crest so the rest of her face stays crisp & still!
+        localLift = 1.0 - crest * distFade * timeFade * 0.68;
+      }
+
       float shimmer = 0.96 + 0.05 * sin(uTime * 1.4 + vLocal.x * 2.1 + vLocal.y * 1.7);
-      vec3 col = tex.rgb * shimmer + vec3(0.18, 0.12, 0.22) * vRipple;
-      gl_FragColor = vec4(col, tex.a * revealAlpha * uOpacity);
+      vec3 col = tex.rgb * shimmer + vec3(0.28, 0.16, 0.34) * vRipple * 0.55;
+      float alpha = tex.a * revealAlpha * localLift * uOpacity;
+      if (alpha < 0.005) discard;
+      gl_FragColor = vec4(col, alpha);
     }
   `,
 });
@@ -680,7 +882,7 @@ portraitMesh.position.set(0, -0.1875, -0.05);
 portraitGroup.add(portraitMesh);
 
 const texLoader = new THREE.TextureLoader();
-texLoader.load('assets/her_floral.png?v=8', (tex) => {
+texLoader.load('assets/her_floral.png?v=9', (tex) => {
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.anisotropy = renderer.capabilities.getMaxAnisotropy ? renderer.capabilities.getMaxAnisotropy() : 4;
   tex.minFilter = THREE.LinearMipmapLinearFilter;
@@ -689,12 +891,12 @@ texLoader.load('assets/her_floral.png?v=8', (tex) => {
   portraitMat.uniforms.uHasMap.value = 1;
 });
 
-// Layer B: 24,000 living 3D GPU blossoms, rose petals, sparkles & tiny butterflies!
+// Layer B: 24,000 living 3D blossoms, rose petals, sparkles & miniature butterflies!
 let petalMat = null;
 const atlasTex = createPetalAtlasTexture(512);
 
 async function loadPetalParticles() {
-  const res = await fetch('data/petals.bin?v=8');
+  const res = await fetch('data/petals.bin?v=9');
   const buf = await res.arrayBuffer();
   const dv = new DataView(buf);
   const count = dv.getUint32(0, true);
@@ -731,7 +933,6 @@ async function loadPetalParticles() {
     pTarget[i * 3 + 1] = qy;
     pTarget[i * 3 + 2] = qz;
 
-    // Start inside the heart garden far below (relative to portraitGroup at y=12.12)
     const ht = rand() * Math.PI * 2;
     const hr = Math.pow(rand(), 0.56) * 0.96;
     const [hx, hy] = heartPoint(ht, 0.42 * hr);
@@ -739,7 +940,6 @@ async function loadPetalParticles() {
     pStart[i * 3 + 1] = -12.0 + rand() * 0.85;
     pStart[i * 3 + 2] = -hy;
 
-    // Convert sRGB accurately to LINEAR space for HDR EffectComposer + OutputPass!
     pColor[i * 3] = Math.pow(r, 2.2);
     pColor[i * 3 + 1] = Math.pow(g, 2.2);
     pColor[i * 3 + 2] = Math.pow(b, 2.2);
@@ -772,6 +972,8 @@ async function loadPetalParticles() {
       uTime: { value: 0 },
       uAssemble: { value: 0 },
       uOpacity: { value: 0 },
+      uScatter: { value: 0 },
+      uScatterOrigin: { value: new THREE.Vector2(0, 0) },
       uPixelRatio: { value: Math.min(window.devicePixelRatio || 1, 2) },
       uMap: { value: atlasTex },
       uRippleTime: { value: 99 },
@@ -790,6 +992,8 @@ async function loadPetalParticles() {
 
       uniform float uTime;
       uniform float uAssemble;
+      uniform float uScatter;
+      uniform vec2 uScatterOrigin;
       uniform float uPixelRatio;
       uniform float uRippleTime;
       uniform vec2 uRippleOrigin;
@@ -825,34 +1029,51 @@ async function loadPetalParticles() {
         float floatMask = smoothstep(0.55, 1.0, p);
         pos.z += floatMask * (sin(uTime * 0.85 + position.x * 0.72) * 0.08 + cos(uTime * 0.65 + position.y * 0.85) * 0.06);
         pos.y += floatMask * sin(uTime * 0.62) * 0.025;
-        // Outer halo petals & tiny butterflies drift gracefully in air!
         if (aLayer > 1.5) {
           pos.x += floatMask * sin(uTime * 0.48 + aSeed * 18.0) * 0.14;
           pos.y += floatMask * cos(uTime * 0.58 + aSeed * 21.0) * 0.14;
         }
 
-        // Safe NaN-free interactive click ripple wave
-        float rd = length(position.xy - uRippleOrigin);
-        float dw = rd - uRippleTime * 5.2;
-        float rw = 0.0;
-        if (uRippleTime < 6.0) {
-          rw = sin(dw * 3.2) * exp(-(dw * dw) * 0.75) * exp(-uRippleTime * 1.1);
+        // LOCALIZED WAVE-RING SCATTER!
+        // Only the flowers & tiny butterflies near the touched spot lift, swirl out in a silky wave,
+        // and settle gracefully right back into place — the rest of her portrait stays completely still!
+        float localWave = 0.0;
+        if (uRippleTime < 2.6) {
+          vec2 fromTouch = position.xy - uRippleOrigin;
+          float rd = length(fromTouch);
+          float waveR = uRippleTime * 1.45;
+          // Tight localized falloff (~2.1 unit radius — never scatters the whole face!)
+          float distFade = exp(-(rd * rd) / 3.8);
+          float cw = (rd - waveR) / 0.58;
+          float crest = exp(-(cw * cw));
+          float timeFade = smoothstep(0.0, 0.08, uRippleTime) * (1.0 - smoothstep(1.55, 2.48, uRippleTime));
+          localWave = crest * distFade * timeFade;
+
+          vec2 outDir = rd > 0.04 ? normalize(fromTouch) : vec2(cos(aSeed * 6.283), sin(aSeed * 6.283));
+          float sAng = (aSeed - 0.5) * 1.15 + localWave * 0.95;
+          float sc = cos(sAng);
+          float ss = sin(sAng);
+          vec2 swirlDir = vec2(outDir.x * sc - outDir.y * ss, outDir.x * ss + outDir.y * sc);
+          float liftDist = localWave * (0.85 + fract(aSeed * 5.7) * 1.45);
+          pos.xy += swirlDir * liftDist;
+          pos.z += localWave * (0.95 + fract(aSeed * 9.3) * 1.25);
         }
-        pos.z += floatMask * rw * 0.85;
 
-        // Fade the face micro-layer (aLayer == 1) completely out once portrait settles
-        // so her high-resolution face shines 100% silky, pure & speckle-free!
-        float faceSettle = (aLayer > 0.5 && aLayer < 1.5) ? mix(1.0, 0.0, smoothstep(0.60, 0.96, p)) : 1.0;
+        // Delicate face-layer flowers stay softly woven across her face at rest
+        // and bloom crisply right under the traveling wave crest!
+        float faceSettle = (aLayer > 0.5 && aLayer < 1.5)
+          ? mix(mix(1.0, 0.34, smoothstep(0.60, 0.96, p)), 1.0, smoothstep(0.0, 0.35, localWave))
+          : 1.0;
 
-        vSparkle = 0.90 + 0.16 * sin(uTime * (2.0 + aSeed * 4.5) + aSeed * 36.0);
-        vColor = aColor * (0.94 + max(0.0, rw) * 0.35);
+        vSparkle = 0.92 + 0.16 * sin(uTime * (2.0 + aSeed * 4.5) + aSeed * 36.0) + localWave * 0.32;
+        vColor = aColor * (0.94 + localWave * 0.24);
         vAlpha = aAlpha * faceSettle;
         vKind = aKind;
-        vAngle = aRot + uTime * (aKind > 2.5 ? sin(uTime * 2.0 + aSeed * 10.0) * 0.35 : (0.14 - 0.28 * fract(aSeed * 3.7)));
+        vAngle = aRot + uTime * (aKind > 2.5 ? sin(uTime * 2.0 + aSeed * 10.0) * 0.42 : (0.14 - 0.28 * fract(aSeed * 3.7))) + localWave * 2.2 * (aSeed - 0.5);
 
         vec4 mv = modelViewMatrix * vec4(pos, 1.0);
-        float worldSize = aSize * (1.28 - 0.12 * floatMask + swirl * 0.45);
-        gl_PointSize = clamp(worldSize * 620.0 * uPixelRatio / max(1.2, -mv.z), 2.0, 28.0);
+        float worldSize = aSize * (1.28 - 0.12 * floatMask + swirl * 0.45 + localWave * 0.58);
+        gl_PointSize = clamp(worldSize * 620.0 * uPixelRatio / max(1.2, -mv.z), 2.0, 34.0);
         gl_Position = projectionMatrix * mv;
       }
     `,
@@ -872,9 +1093,8 @@ async function loadPetalParticles() {
         uv = vec2(uv.x * c - uv.y * s, uv.x * s + uv.y * c) + 0.5;
         if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) discard;
 
-        // Pick 2x2 atlas cell: 0=top-left blossom, 1=top-right petal, 2=bottom-left sparkle, 3=bottom-right butterfly
         float k = floor(vKind + 0.5);
-        vec2 offset = vec2(0.0, 0.5); // row 0 (top in flipY=true)
+        vec2 offset = vec2(0.0, 0.5);
         if (k > 0.5 && k < 1.5) offset = vec2(0.5, 0.5);
         else if (k > 1.5 && k < 2.5) offset = vec2(0.0, 0.0);
         else if (k > 2.5) offset = vec2(0.5, 0.0);
@@ -893,68 +1113,329 @@ async function loadPetalParticles() {
 
 loadPetalParticles().catch((err) => console.warn('Petal buffer load error:', err));
 
-// ---------- INTERACTIVITY (mouse parallax + click ripples) ----------
+// ---------- CONTINUOUS ZERO-PAUSE CAMERA SPLINES ----------
+function buildCameraCurves() {
+  const aspect = window.innerWidth / window.innerHeight;
+  const finalZ = aspect < 0.85 ? 11.4 : aspect < 1.15 ? 9.8 : 8.75;
+
+  const posCurve = new THREE.CatmullRomCurve3(
+    [
+      new THREE.Vector3(0.0, 24.8, 9.2),     // 0.00: aerial heart garden
+      new THREE.Vector3(3.8, 13.8, 8.2),     // 0.14: sweeping spiral descent
+      new THREE.Vector3(1.55, 2.55, 4.75),   // 0.30: entering moonlit daisy field
+      new THREE.Vector3(-0.45, 1.65, 2.05),  // 0.46: intimate golden-amber rose glide
+      new THREE.Vector3(-0.85, 4.4, 2.3),    // 0.60: rising into butterflies
+      new THREE.Vector3(-0.2, 9.8, 8.2),     // 0.74: moonlit butterfly vortex
+      new THREE.Vector3(0.0, 11.95, 9.8),    // 0.87: approaching portrait seamlessly
+      new THREE.Vector3(0.0, 11.88, finalZ), // 1.00: serene floating portrait frame
+    ],
+    false,
+    'centripetal',
+    0.45
+  );
+
+  const lookCurve = new THREE.CatmullRomCurve3(
+    [
+      new THREE.Vector3(0.0, 0.0, 1.4),
+      new THREE.Vector3(0.1, 0.25, 0.3),
+      new THREE.Vector3(-0.2, 0.55, -0.8),
+      new THREE.Vector3(-0.15, 0.95, -1.6),
+      new THREE.Vector3(0.0, 8.6, -6.5),
+      new THREE.Vector3(0.0, 14.8, -14.0),
+      new THREE.Vector3(0.0, 12.1, -1.0),
+      new THREE.Vector3(0.0, 11.78, 0.0),
+    ],
+    false,
+    'centripetal',
+    0.45
+  );
+
+  return { posCurve, lookCurve };
+}
+
+let { posCurve: camPosCurve, lookCurve: camLookCurve } = buildCameraCurves();
+const camPos = new THREE.Vector3();
+const camLook = new THREE.Vector3();
+
+// ---------- PLAYBACK, CHAPTER & INTERACTION STATE ----------
+let sceneTime = 0;
+let autoPlay = true; // Plays ONCE on initial open, then stops peacefully at Her!
+let glideTarget = null; // Smooth camera scrub when clicking a chapter tab
+let scatterElapsed = 99;
+let hasInteractedGarden = false;
+let hasInteractedHer = false;
+
 const pointer = { x: 0, y: 0, tx: 0, ty: 0 };
+const drag = { active: false, lastX: 0, lastY: 0, yaw: 0, pitch: 0, tyaw: 0, tpitch: 0, moved: 0, zoom: 1.0, tzoom: 1.0 };
+let pinchDist = null;
+const raycaster = new THREE.Raycaster();
+const gardenPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -0.35);
+const portraitPlane = new THREE.Plane(new THREE.Vector3(0, 0, 1), 0);
+const skyPlane = new THREE.Plane(new THREE.Vector3(0, 0, 1), -2);
+const hitPt = new THREE.Vector3();
+const ndc = new THREE.Vector2();
+
+function currentStageName(t) {
+  if (t < 3.6) return 'garden';
+  if (t < 6.8) return 'blooms';
+  if (t < 10.6) return 'sky';
+  return 'her';
+}
+
+function syncPlayIcon() {
+  btnPlay.setAttribute('aria-pressed', String(autoPlay));
+  iconPause.classList.toggle('hidden', !autoPlay);
+  iconPlay.classList.toggle('hidden', autoPlay);
+}
+
+function updateHint(stage) {
+  const show = !autoPlay;
+  const suppressed =
+    (stage === 'her' && hasInteractedHer) ||
+    ((stage === 'garden' || stage === 'blooms') && hasInteractedGarden);
+  if (show && !suppressed) {
+    hintEl.textContent = STAGE_HINTS[stage] || '';
+    hintEl.classList.add('visible');
+    hintEl.classList.toggle('raised', stage === 'her');
+  } else {
+    hintEl.classList.remove('visible');
+  }
+}
+
+function goToStage(stage) {
+  autoPlay = false; // User chose a section — stop autoplay so they can play freely!
+  glideTarget = CHAPTER_TIMES[stage];
+  drag.tyaw = 0;
+  drag.tpitch = 0;
+  drag.tzoom = 1.0;
+  if (stage === 'garden' || stage === 'blooms') hasInteractedGarden = false;
+  if (stage === 'her') hasInteractedHer = false;
+  syncPlayIcon();
+  wakeUI();
+}
+
+function wakeUI() {
+  controlsEl.classList.add('active-ui');
+}
+
+// Pointer move: hover breeze over flowers + gentle swirl on butterflies + portrait parallax
 window.addEventListener('pointermove', (e) => {
   pointer.tx = (e.clientX / window.innerWidth) * 2 - 1;
   pointer.ty = -(e.clientY / window.innerHeight) * 2 + 1;
-});
 
-const raycaster = new THREE.Raycaster();
-const hitPlane = new THREE.Plane(new THREE.Vector3(0, 0, 1), 0);
-const hitPt = new THREE.Vector3();
+  if (drag.active && sceneTime < 10.6) {
+    const dx = e.clientX - drag.lastX;
+    const dy = e.clientY - drag.lastY;
+    drag.moved += Math.hypot(dx, dy);
+    drag.tyaw = Math.max(-0.9, Math.min(0.9, drag.tyaw - dx * 0.0045));
+    drag.tpitch = Math.max(-0.35, Math.min(0.45, drag.tpitch + dy * 0.003));
+    drag.lastX = e.clientX;
+    drag.lastY = e.clientY;
+  }
 
-canvas.addEventListener('pointerdown', (e) => {
-  if (sceneTime < 9.5) return;
-  const ndc = new THREE.Vector2(
-    (e.clientX / window.innerWidth) * 2 - 1,
-    -(e.clientY / window.innerHeight) * 2 + 1
-  );
+  ndc.set(pointer.tx, pointer.ty);
   raycaster.setFromCamera(ndc, camera);
-  if (raycaster.ray.intersectPlane(hitPlane, hitPt)) {
-    const rx = hitPt.x - portraitGroup.position.x;
-    const ry = hitPt.y - portraitGroup.position.y;
-    portraitMat.uniforms.uRippleOrigin.value.set(rx, ry);
-    portraitMat.uniforms.uRippleTime.value = 0;
-    if (petalMat) {
-      petalMat.uniforms.uRippleOrigin.value.set(rx, ry);
-      petalMat.uniforms.uRippleTime.value = 0;
+
+  // Interactive flower hover breeze in Garden & Blooms!
+  if (gardenGroup.visible && sceneTime < 8.5) {
+    if (raycaster.ray.intersectPlane(gardenPlane, hitPt)) {
+      flowerShared.uCursor.value.set(hitPt.x, hitPt.z);
+      flowerShared.uCursorActive.value = Math.min(1, flowerShared.uCursorActive.value + 0.35);
+      // Gently nudge butterflies right near the cursor!
+      for (let i = 0; i < butterflies.length; i++) {
+        const b = butterflies[i];
+        const dx = b.root.position.x - hitPt.x;
+        const dz = b.root.position.z - hitPt.z;
+        const d2 = dx * dx + dz * dz;
+        if (d2 < 3.6 && d2 > 0.01) {
+          const push = (1 - d2 / 3.6) * 0.16;
+          b.ox += (dx / Math.sqrt(d2)) * push;
+          b.oy += 0.12 * push;
+          b.oz += (dz / Math.sqrt(d2)) * push;
+        }
+      }
+    }
+  } else {
+    flowerShared.uCursorActive.value *= 0.85;
+  }
+
+  // Interactive butterfly swirl in Sky & Her!
+  if (sceneTime >= 6.8) {
+    skyPlane.constant = -(sceneTime >= 11.0 ? 0 : -2);
+    if (raycaster.ray.intersectPlane(skyPlane, hitPt)) {
+      for (let i = 0; i < butterflies.length; i++) {
+        const b = butterflies[i];
+        if (!b.root.visible) continue;
+        const dx = b.root.position.x - hitPt.x;
+        const dy = b.root.position.y - hitPt.y;
+        const d2 = dx * dx + dy * dy;
+        if (d2 < 4.5 && d2 > 0.01) {
+          const d = Math.sqrt(d2);
+          const f = (1 - d2 / 4.5) * 0.22;
+          b.ox += (dx / d) * f;
+          b.oy += (dy / d) * f;
+        }
+      }
     }
   }
 });
 
-// ---------- UI CONTROLS ----------
-let sceneTime = 0;
-let autoPlay = true;
-let hideTimer = null;
+canvas.addEventListener('pointerdown', (e) => {
+  drag.active = true;
+  drag.moved = 0;
+  drag.lastX = e.clientX;
+  drag.lastY = e.clientY;
+});
 
-function wakeUI() {
-  controlsEl.classList.add('active-ui');
-  if (hideTimer) window.clearTimeout(hideTimer);
-  hideTimer = window.setTimeout(() => {
-    controlsEl.classList.remove('active-ui');
-  }, 2800);
-}
-window.addEventListener('pointermove', wakeUI);
+// Smooth mouse-wheel / trackpad zoom (lets you dive right into the moonlit heart garden!)
+canvas.addEventListener(
+  'wheel',
+  (e) => {
+    e.preventDefault();
+    const minZ = sceneTime < 8.5 ? 0.14 : 0.62;
+    const maxZ = sceneTime < 8.5 ? 1.48 : 1.35;
+    drag.tzoom = Math.max(minZ, Math.min(maxZ, drag.tzoom * Math.exp(e.deltaY * 0.0011)));
+  },
+  { passive: false }
+);
 
-function jumpTo(t) {
-  sceneTime = Math.max(0, Math.min(DURATION, t));
-  autoPlay = true;
-  if (sceneTime < 13.0) {
-    dedicationEl.classList.remove('visible');
+// Two-finger pinch zoom for touchscreens / phones
+canvas.addEventListener(
+  'touchstart',
+  (e) => {
+    if (e.touches.length === 2) {
+      const dx = e.touches[0].clientX - e.touches[1].clientX;
+      const dy = e.touches[0].clientY - e.touches[1].clientY;
+      pinchDist = Math.hypot(dx, dy);
+    }
+  },
+  { passive: true }
+);
+canvas.addEventListener(
+  'touchmove',
+  (e) => {
+    if (e.touches.length === 2 && pinchDist !== null) {
+      e.preventDefault();
+      const dx = e.touches[0].clientX - e.touches[1].clientX;
+      const dy = e.touches[0].clientY - e.touches[1].clientY;
+      const d = Math.hypot(dx, dy);
+      const minZ = sceneTime < 8.5 ? 0.14 : 0.62;
+      const maxZ = sceneTime < 8.5 ? 1.48 : 1.35;
+      drag.tzoom = Math.max(minZ, Math.min(maxZ, drag.tzoom * (pinchDist / Math.max(10, d))));
+      pinchDist = d;
+    }
+  },
+  { passive: false }
+);
+canvas.addEventListener(
+  'touchend',
+  () => {
+    pinchDist = null;
+  },
+  { passive: true }
+);
+
+window.addEventListener('pointerup', (e) => {
+  const wasTap = drag.active && drag.moved < 8;
+  drag.active = false;
+  if (!wasTap) return;
+
+  ndc.set((e.clientX / window.innerWidth) * 2 - 1, -(e.clientY / window.innerHeight) * 2 + 1);
+  raycaster.setFromCamera(ndc, camera);
+
+  // 1. Tap in GARDEN / BLOOMS -> flower ripple wave + golden pollen burst + butterflies scatter up!
+  if (sceneTime < 8.5 && gardenGroup.visible) {
+    if (raycaster.ray.intersectPlane(gardenPlane, hitPt)) {
+      hasInteractedGarden = true;
+      flowerShared.uRippleOrigin.value.set(hitPt.x, hitPt.z);
+      flowerShared.uRippleTime.value = 0;
+      spawnSparkleBurst(hitPt.x, Math.max(0.25, hitPt.y), hitPt.z, 54, 1.9);
+      for (let i = 0; i < butterflies.length; i++) {
+        const b = butterflies[i];
+        const dx = b.root.position.x - hitPt.x;
+        const dz = b.root.position.z - hitPt.z;
+        const d = Math.hypot(dx, dz);
+        if (d < 5.5) {
+          const push = (1 - d / 5.5) * 2.2;
+          b.ox += (dx / Math.max(0.2, d)) * push;
+          b.oy += 1.4 + Math.random() * 1.1;
+          b.oz += (dz / Math.max(0.2, d)) * push;
+        }
+      }
+      if (audio.isPlaying) {
+        const notes = [659.25, 783.99, 987.77, 1174.66];
+        audio.playChime(notes[Math.floor(Math.random() * notes.length)], 1.9, 0.055);
+      }
+    }
+    return;
   }
-  wakeUI();
-}
+
+  // 2. Tap in HER -> LOCALIZED floral wave radiating ONLY around the touched spot!
+  if (sceneTime >= 11.0) {
+    if (raycaster.ray.intersectPlane(portraitPlane, hitPt)) {
+      hasInteractedHer = true;
+      const rx = hitPt.x - portraitGroup.position.x;
+      const ry = hitPt.y - portraitGroup.position.y;
+      scatterElapsed = 0;
+      portraitMat.uniforms.uRippleOrigin.value.set(rx, ry - portraitMesh.position.y);
+      portraitMat.uniforms.uRippleTime.value = 0;
+      if (petalMat) {
+        petalMat.uniforms.uRippleOrigin.value.set(rx, ry);
+        petalMat.uniforms.uRippleTime.value = 0;
+      }
+      spawnSparkleBurst(hitPt.x, hitPt.y, 0.45, 36, 1.5);
+      // Gently flutter ONLY butterflies near the touched point!
+      for (let i = 0; i < butterflies.length; i++) {
+        const b = butterflies[i];
+        if (!b.root.visible) continue;
+        const dx = b.root.position.x - hitPt.x;
+        const dy = b.root.position.y - hitPt.y;
+        const d = Math.hypot(dx, dy);
+        if (d < 4.8) {
+          const f = (1 - d / 4.8) * 1.9;
+          b.ox += (dx / Math.max(0.25, d)) * f;
+          b.oy += (dy / Math.max(0.25, d)) * f * 0.8 + 0.35;
+          b.oz += 0.5 * f;
+        }
+      }
+      if (audio.isPlaying) {
+        const notes = [659.25, 783.99, 987.77, 1046.5];
+        audio.playChime(notes[Math.floor(Math.random() * notes.length)], 2.1, 0.048);
+      }
+    }
+  }
+});
+
+// UI controls wiring
+btnPlay.addEventListener('click', (e) => {
+  e.stopPropagation();
+  glideTarget = null;
+  if (sceneTime >= DURATION - 0.15) {
+    sceneTime = 0;
+    autoPlay = true;
+  } else {
+    autoPlay = !autoPlay;
+  }
+  syncPlayIcon();
+});
 
 btnReplay.addEventListener('click', (e) => {
   e.stopPropagation();
-  jumpTo(0);
+  glideTarget = null;
+  sceneTime = 0;
+  autoPlay = true;
+  scatterElapsed = 99;
+  drag.tyaw = 0;
+  drag.tpitch = 0;
+  drag.tzoom = 1.0;
+  dedicationEl.classList.remove('visible');
+  syncPlayIcon();
 });
 
 chapterBtns.forEach((btn) => {
   btn.addEventListener('click', (e) => {
     e.stopPropagation();
-    jumpTo(parseFloat(btn.dataset.time || '0'));
+    goToStage(btn.dataset.stage || 'garden');
   });
 });
 
@@ -966,7 +1447,6 @@ btnSound.addEventListener('click', (e) => {
   iconPlaying.classList.toggle('hidden', !playing);
 });
 
-// ---------- RESIZE ----------
 window.addEventListener('resize', () => {
   const w = window.innerWidth;
   const h = window.innerHeight;
@@ -976,81 +1456,74 @@ window.addEventListener('resize', () => {
   if (composer) composer.setSize(w, h);
   if (bloomPass) bloomPass.resolution.set(w, h);
   if (petalMat) petalMat.uniforms.uPixelRatio.value = Math.min(window.devicePixelRatio || 1, 2);
+  ({ posCurve: camPosCurve, lookCurve: camLookCurve } = buildCameraCurves());
 });
 
-// ---------- CAMERA CHOREOGRAPHY ----------
-const camPos = new THREE.Vector3();
-const camLook = new THREE.Vector3();
+// ---------- UPDATE CAMERA (ONE CONTINUOUS SPLINE — ZERO PAUSES!) ----------
+function updateCamera(t, elapsed) {
+  const u = glideProgress(t);
+  camPosCurve.getPoint(u, camPos);
+  camLookCurve.getPoint(u, camLook);
 
-function updateCamera(t) {
-  if (t < T_GARDEN_END) {
-    // Chapter 1: High aerial spiral framing the ENTIRE heart cleanly above the control bar!
-    const u = easeInOutCubic(t / T_GARDEN_END);
-    const angle = u * 0.58 - 0.12;
-    const radius = lerp(9.4, 8.2, u);
-    const height = lerp(25.2, 4.6, u);
-    camPos.set(Math.sin(angle) * radius * 0.42, height, Math.cos(angle) * radius);
-    camLook.set(0, lerp(0.0, 0.35, u), lerp(1.55, -0.4, u));
-  } else if (t < T_BLOOMS_END) {
-    // Chapter 2: Low magical glide through the glowing white daisies & golden rose (00:03 - 00:06.3)
-    const u = easeInOutCubic((t - T_GARDEN_END) / (T_BLOOMS_END - T_GARDEN_END));
-    camPos.set(
-      lerp(1.4, -0.65, u) + Math.sin(u * Math.PI) * 0.65,
-      lerp(2.25, 1.42, u) + Math.sin(u * Math.PI * 1.4) * 0.25,
-      lerp(4.45, 0.95, u)
-    );
-    camLook.set(
-      lerp(-0.25, -0.15, u),
-      lerp(0.55, 1.35, u * u),
-      lerp(-0.85, -3.5, u)
-    );
-  } else if (t < T_SKY_END) {
-    // Chapter 3: Tilt gracefully up into the moonlit starry sky as butterflies swirl upward! (00:06.3 - 00:09.4)
-    const u = easeInOutCubic((t - T_BLOOMS_END) / (T_SKY_END - T_BLOOMS_END));
-    camPos.set(
-      lerp(-0.65, 0.0, u),
-      lerp(1.42, 10.6, u),
-      lerp(0.95, 9.6, u)
-    );
-    camLook.set(
-      0,
-      lerp(1.35, 14.5, u),
-      lerp(-3.5, -14.0, u)
-    );
-  } else {
-    // Chapters 4 & 5: Float serenely before Angelina's luminous 9,000-petal portrait!
-    const u = easeOutCubic((t - T_SKY_END) / (T_PORTRAIT_READY - T_SKY_END));
-    const aspect = window.innerWidth / window.innerHeight;
-    // Slightly pull back on narrow portrait mobile screens so her full portrait fits gracefully!
-    const baseDist = aspect < 0.85 ? 11.4 : aspect < 1.15 ? 9.8 : 8.75;
-    camPos.set(
-      lerp(0.0, 0.0, u),
-      lerp(10.6, 11.88, u),
-      lerp(9.6, baseDist, u)
-    );
-    camLook.set(0, lerp(14.5, 11.78, u), 0);
+  // Subtle living breathing drift once landed on Angelina's portrait
+  const settled = smooth(13.8, 15.6, t);
+  camPos.x += Math.sin(elapsed * 0.35) * 0.16 * settled;
+  camPos.y += Math.cos(elapsed * 0.42) * 0.10 * settled;
+
+  // Interactive mouse parallax across the whole experience
+  const par = 0.45 + 0.55 * smooth(8.5, 13.0, t);
+  camPos.x += pointer.x * par;
+  camPos.y += pointer.y * (0.28 + 0.25 * par);
+
+  // Smooth drag orbit & zoom (works in Garden/Blooms for close-up macro viewing, plus gentle zoom on Her!)
+  const off = camPos.clone().sub(camLook);
+  if (Math.abs(drag.yaw) > 0.001 || Math.abs(drag.pitch) > 0.001) {
+    const rotY = new THREE.Matrix4().makeRotationY(drag.yaw * (1 - settled));
+    off.applyMatrix4(rotY);
+    off.y += drag.pitch * 4.5 * (1 - settled);
   }
-
-  // Gentle interactive mouse parallax (stronger during portrait stage)
-  const par = smooth(8.5, 12.5, t);
-  camPos.x += pointer.x * (0.35 + 0.65 * par);
-  camPos.y += pointer.y * (0.2 + 0.4 * par);
+  off.multiplyScalar(drag.zoom);
+  if (sceneTime < 8.5) {
+    const minY = 0.85 - camLook.y;
+    if (off.y < minY) off.y = minY;
+  }
+  camPos.copy(camLook).add(off);
 
   camera.position.copy(camPos);
   camera.lookAt(camLook);
 }
 
 // ---------- ANIMATE FRAME ----------
-function updateScene(t, elapsed) {
+function updateScene(t, elapsed, dt) {
   skyMat.uniforms.uTime.value = elapsed;
   starMat.uniforms.uTime.value = elapsed;
   pollenMat.uniforms.uTime.value = elapsed;
-
-  // Fade garden softly down as we ascend into the portrait sky
-  // Keep depthWrite=true opaque cutout while garden is at 100% (ZERO draw-order glitches!)
-  const gardenFade = 1.0 - smooth(7.4, 11.2, t);
-  gardenGroup.visible = gardenFade > 0.01;
+  flowerShared.uTime.value = elapsed;
+  flowerShared.uRippleTime.value += dt;
   mistMat.uniforms.uTime.value = elapsed;
+
+  // Update interactive click sparkle burst particles
+  let anyAlive = false;
+  for (let i = 0; i < BURST_MAX; i++) {
+    if (burstLife[i] > 0) {
+      anyAlive = true;
+      burstPos[i * 3] += burstVel[i * 3] * dt;
+      burstPos[i * 3 + 1] += burstVel[i * 3 + 1] * dt;
+      burstPos[i * 3 + 2] += burstVel[i * 3 + 2] * dt;
+      burstVel[i * 3] *= 0.96;
+      burstVel[i * 3 + 1] *= 0.95;
+      burstVel[i * 3 + 2] *= 0.96;
+      burstLife[i] = Math.max(0, burstLife[i] - dt * 0.78);
+    }
+  }
+  if (anyAlive) {
+    burstGeo.attributes.position.needsUpdate = true;
+    burstGeo.attributes.aLife.needsUpdate = true;
+  }
+
+  // Smooth garden fade as camera rises seamlessly into the moonlit butterfly vortex
+  const gardenFade = 1.0 - smooth(6.8, 10.6, t);
+  gardenGroup.visible = gardenFade > 0.01;
   if (gardenGroup.visible) {
     const needFade = gardenFade < 0.99;
     if (needFade !== flowersFading) {
@@ -1061,114 +1534,107 @@ function updateScene(t, elapsed) {
         m.needsUpdate = true;
       });
     }
-    flowerMaterials.forEach((m) => {
-      m.opacity = gardenFade;
-    });
+    flowerShared.uOpacity.value = gardenFade;
     bedMat.opacity = 0.92 * gardenFade;
     mistMat.uniforms.uOpacity.value = gardenFade;
     pollenMat.uniforms.uOpacity.value = 0.92 * gardenFade;
-    gardenGroup.rotation.y = Math.sin(elapsed * 0.14) * 0.025;
+    gardenGroup.rotation.y = Math.sin(elapsed * 0.14) * 0.022;
   }
 
-  // Moon shines softly behind the vortex, then fades cleanly away so it never overlaps her face!
-  const moonShow = smooth(5.2, 7.0, t) * (1.0 - smooth(9.2, 11.8, t));
-  moonMat.opacity = moonShow * 0.72;
+  // Moon rises softly behind the butterfly vortex, fades out before portrait arrives
+  const moonShow = smooth(4.8, 6.8, t) * (1.0 - smooth(9.2, 11.4, t));
+  moonMat.opacity = moonShow * 0.74;
   moon.visible = moonMat.opacity > 0.01;
-  moon.position.y = lerp(22, 19.5, smooth(6.0, 9.5, t));
+  moon.position.y = lerp(22.5, 19.5, smooth(5.5, 9.2, t));
 
-  // Animate iridescent butterflies!
-  const vortexT = smooth(6.0, 9.2, t);
-  const portraitT = smooth(9.6, 13.8, t);
+  // Localized floral wave active indicator (butterflies react gently nearby, not whole screen burst!)
+  const sAmt = waveActiveAmount(scatterElapsed) * 0.14;
+
+  // Butterflies (with interactive cursor nudge + joyful scatter burst!)
+  const vortexT = smooth(5.5, 8.8, t);
+  const portraitT = smooth(9.0, 13.0, t);
 
   for (let i = 0; i < butterflies.length; i++) {
     const b = butterflies[i];
-    // Rapid lively wing flapping
-    const flap = Math.sin(elapsed * b.flapSpeed + b.flapPhase) * 1.08 + 0.12;
+    // Smooth spring decay on cursor nudge offsets
+    b.ox *= Math.pow(0.08, dt);
+    b.oy *= Math.pow(0.08, dt);
+    b.oz *= Math.pow(0.08, dt);
+
+    const speedBoost = 1 + sAmt * 0.85;
+    const flap = Math.sin(elapsed * b.flapSpeed * speedBoost + b.flapPhase) * 1.08 + 0.12;
     b.rw.rotation.y = flap;
     b.lw.rotation.y = -flap;
 
-    // 1. Garden fluttering
     const gx = b.gx + Math.sin(elapsed * 0.85 + b.flapPhase) * 0.65;
     const gy = b.gy + Math.sin(elapsed * 1.25 + b.flapPhase * 1.7) * 0.45;
     const gz = b.gz + Math.cos(elapsed * 0.78 + b.flapPhase) * 0.65;
 
-    // 2. Moonlit upward vortex spiral
     const va = b.vAngle0 + (elapsed * 1.05 + vortexT * 3.8);
     const vr = b.vRad * (1.0 - 0.35 * vortexT);
     const vx = Math.cos(va) * vr;
     const vy = b.vHeight + vortexT * 4.5 + Math.sin(elapsed + b.flapPhase) * 0.4;
     const vz = Math.sin(va) * vr - 2.0;
 
-    // 3. Soft dreamy wings framing the LEFT and RIGHT sides of Angelina's portrait (never crossing her face!)
     const pa = b.pAng + elapsed * b.pSpeed * 0.5;
     const px = b.sideSign * (3.65 + (Math.sin(pa) * 0.5 + 0.5) * 2.55);
     const py = 12.2 + b.py + Math.sin(elapsed * 0.7 + b.flapPhase) * 0.48;
     const pz = b.pz + Math.cos(pa) * 0.55;
 
-    let x = lerp(gx, vx, vortexT);
-    let y = lerp(gy, vy, vortexT);
-    let z = lerp(gz, vz, vortexT);
-
-    x = lerp(x, px, portraitT);
-    y = lerp(y, py, portraitT);
-    z = lerp(z, pz, portraitT);
+    let x = lerp(lerp(gx, vx, vortexT), px, portraitT) + b.ox;
+    let y = lerp(lerp(gy, vy, vortexT), py, portraitT) + b.oy;
+    let z = lerp(lerp(gz, vz, vortexT), pz, portraitT) + b.oz;
 
     b.root.position.set(x, y, z);
 
-    // Orient gracefully toward flight direction
     const aheadX = -Math.sin(va) * 0.5;
     const aheadZ = Math.cos(va) * 0.5;
     b.root.rotation.set(
-      0.32 + Math.sin(elapsed * 1.1 + b.flapPhase) * 0.14,
-      Math.atan2(aheadX, aheadZ),
+      0.32 + Math.sin(elapsed * 1.1 + b.flapPhase) * 0.14 + sAmt * 0.45,
+      Math.atan2(aheadX, aheadZ) + sAmt * (b.sideSign * 1.1),
       Math.sin(elapsed * 2.0 + b.flapPhase) * 0.22
     );
 
-    // Hide most non-hero butterflies softly once portrait arrives so frame stays serene & poetic!
     const s = portraitT > 0.15 && i >= 38
-      ? lerp(b.baseScale, b.baseScale * 0.25, portraitT)
-      : b.baseScale * lerp(1.0, 0.78, portraitT);
+      ? lerp(b.baseScale, b.baseScale * 0.28, portraitT)
+      : b.baseScale * lerp(1.0, 0.80, portraitT);
     b.root.scale.setScalar(s);
     b.root.visible = !(portraitT > 0.65 && i >= 56);
   }
 
-  // Portrait assembly morph (7.6s -> 13.4s)
-  const assemble = smooth(7.6, 13.4, t);
-  const pOpacity = smooth(7.1, 8.6, t);
+  // Portrait assembly morph overlapping smoothly with butterfly vortex (NO pause!)
+  const assemble = smooth(7.0, 12.6, t);
+  const pOpacity = smooth(6.6, 8.2, t);
   if (petalMat) {
     petalMat.uniforms.uTime.value = elapsed;
     petalMat.uniforms.uAssemble.value = assemble;
     petalMat.uniforms.uOpacity.value = pOpacity;
+    petalMat.uniforms.uScatter.value = sAmt;
   }
   portraitMat.uniforms.uTime.value = elapsed;
-  portraitMat.uniforms.uReveal.value = smooth(9.4, 13.2, t);
-  portraitMat.uniforms.uOpacity.value = smooth(9.3, 11.4, t);
+  portraitMat.uniforms.uReveal.value = smooth(8.6, 12.4, t);
+  portraitMat.uniforms.uOpacity.value = smooth(8.5, 10.6, t);
+  portraitMat.uniforms.uScatter.value = sAmt;
 
-  // Soft delicate bloom during portrait so eyes, hibiscus & smile stay jewel-crisp!
   if (bloomPass) {
-    bloomPass.strength = lerp(0.32, 0.16, smooth(10.0, 13.6, t));
+    bloomPass.strength = lerp(0.32, 0.16, smooth(9.6, 13.0, t)) + sAmt * 0.10;
   }
 
-  // Soft ambient halo behind her high-res flower & butterfly portrait!
-  auraMat.opacity = smooth(9.5, 13.5, t) * (0.40 + 0.08 * Math.sin(elapsed * 0.8));
+  auraMat.opacity = smooth(9.0, 12.8, t) * (0.40 + 0.08 * Math.sin(elapsed * 0.8)) * (1 - sAmt * 0.35);
 
-  // Gentle floating tilt following mouse
   portraitGroup.rotation.y = pointer.x * 0.095;
   portraitGroup.rotation.x = -pointer.y * 0.055;
 
-  // Final poetic dedication fades in right at 13.6s!
-  if (t >= 13.6) {
-    dedicationEl.classList.add('visible');
-  } else {
-    dedicationEl.classList.remove('visible');
-  }
+  if (t >= 12.8) dedicationEl.classList.add('visible');
+  else dedicationEl.classList.remove('visible');
 
   // Progress bar & active chapter pill
   progressFill.style.width = `${clamp01(t / DURATION) * 100}%`;
-  const activeIdx = t < 3.0 ? 0 : t < 6.3 ? 1 : t < 9.4 ? 2 : 3;
-  chapterBtns.forEach((btn, idx) => btn.classList.toggle('active', idx === activeIdx));
+  const stage = currentStageName(t);
+  chapterBtns.forEach((btn) => btn.classList.toggle('active', btn.dataset.stage === stage));
+  updateHint(stage);
 
-  updateCamera(t);
+  updateCamera(t, elapsed);
 }
 
 // ---------- LOOP ----------
@@ -1180,43 +1646,72 @@ function animate() {
   const dt = Math.min(clock.getDelta(), 0.05);
   totalElapsed += dt;
 
-  // Smooth pointer damping
-  pointer.x += (pointer.tx - pointer.x) * Math.min(1, dt * 4.5);
-  pointer.y += (pointer.ty - pointer.y) * Math.min(1, dt * 4.5);
+  // Smooth pointer & drag damping
+  pointer.x += (pointer.tx - pointer.x) * Math.min(1, dt * 4.8);
+  pointer.y += (pointer.ty - pointer.y) * Math.min(1, dt * 4.8);
+  drag.yaw += (drag.tyaw - drag.yaw) * Math.min(1, dt * 5.0);
+  drag.pitch += (drag.tpitch - drag.pitch) * Math.min(1, dt * 5.0);
+  drag.zoom += (drag.tzoom - drag.zoom) * Math.min(1, dt * 6.5);
 
-  if (autoPlay && sceneTime < DURATION) {
-    sceneTime = Math.min(DURATION, sceneTime + dt);
+  // Smooth chapter glide OR one-time autoplay (never loops or continues uninvited!)
+  if (glideTarget !== null) {
+    const diff = glideTarget - sceneTime;
+    if (Math.abs(diff) < 0.03) {
+      sceneTime = glideTarget;
+      glideTarget = null;
+    } else {
+      sceneTime += diff * Math.min(1, dt * 4.2);
+    }
+  } else if (autoPlay) {
+    sceneTime += dt;
+    if (sceneTime >= DURATION) {
+      sceneTime = DURATION;
+      autoPlay = false; // Stop peacefully in interactive mode!
+      syncPlayIcon();
+    }
   }
+
+  scatterElapsed += dt;
   portraitMat.uniforms.uRippleTime.value += dt;
   if (petalMat) petalMat.uniforms.uRippleTime.value += dt;
 
-  updateScene(sceneTime, totalElapsed);
+  updateScene(sceneTime, totalElapsed, dt);
 
-  if (composer) {
-    composer.render();
-  } else {
-    renderer.render(scene, camera);
-  }
+  if (composer) composer.render();
+  else renderer.render(scene, camera);
 }
 
-// Hide loader cleanly once first frame renders
-updateScene(0, 0);
+// Initial render + fade out loader
+syncPlayIcon();
+updateScene(0, 0, 0.016);
 window.setTimeout(() => loaderEl.classList.add('fade-out'), 320);
 
-// Debug / verification hook
+// Clean inspection hook
 window.__ANGELINA__ = {
   setTime(t) {
-    sceneTime = Math.max(0, Math.min(DURATION, t));
+    glideTarget = null;
     autoPlay = false;
-    updateScene(sceneTime, totalElapsed + t * 0.05);
+    sceneTime = Math.max(0, Math.min(DURATION, t));
+    syncPlayIcon();
+    updateScene(sceneTime, totalElapsed, 0.016);
     if (composer) composer.render();
     else renderer.render(scene, camera);
   },
-  play() {
-    autoPlay = true;
+  scatter(x = 0, y = 0) {
+    scatterElapsed = 0;
+    portraitMat.uniforms.uRippleOrigin.value.set(x, y - portraitMesh.position.y);
+    portraitMat.uniforms.uRippleTime.value = 0;
+    if (petalMat) {
+      petalMat.uniforms.uRippleOrigin.value.set(x, y);
+      petalMat.uniforms.uRippleTime.value = 0;
+    }
   },
-  getTime() {
-    return sceneTime;
+  setZoom(z = 1.0) {
+    drag.zoom = z;
+    drag.tzoom = z;
+  },
+  getState() {
+    return { sceneTime, autoPlay, scatterElapsed };
   },
 };
 

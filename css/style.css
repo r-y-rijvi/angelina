@@ -79,6 +79,33 @@ body {
     0 2px 12px rgba(4, 1, 16, 0.75);
 }
 
+/* Whisper-soft interactive hint */
+.hint {
+  position: fixed;
+  left: 50%;
+  bottom: 64px;
+  transform: translateX(-50%);
+  z-index: 9;
+  pointer-events: none;
+  font-family: 'Cormorant Garamond', Georgia, serif;
+  font-style: italic;
+  font-size: 0.96rem;
+  letter-spacing: 0.04em;
+  color: rgba(255, 232, 248, 0.78);
+  text-shadow: 0 0 12px rgba(180, 120, 255, 0.55), 0 1px 6px rgba(0, 0, 0, 0.7);
+  white-space: nowrap;
+  opacity: 0;
+  transition: opacity 0.65s ease, bottom 0.45s ease;
+}
+
+.hint.visible {
+  opacity: 0.85;
+}
+
+.hint.raised {
+  bottom: clamp(120px, 17vh, 165px);
+}
+
 /* Minimal translucent glass pill */
 .controls {
   position: fixed;
@@ -88,16 +115,16 @@ body {
   z-index: 10;
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 7px;
   padding: 7px 14px 10px;
   border-radius: 999px;
-  background: rgba(12, 7, 28, 0.46);
+  background: rgba(12, 7, 28, 0.52);
   backdrop-filter: blur(14px);
   -webkit-backdrop-filter: blur(14px);
-  border: 1px solid rgba(255, 214, 245, 0.16);
-  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.4);
+  border: 1px solid rgba(255, 214, 245, 0.18);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.42);
   overflow: hidden;
-  opacity: 0.38;
+  opacity: 0.55;
   transition: opacity 0.45s ease, background 0.35s ease;
   max-width: calc(100vw - 24px);
 }
@@ -251,5 +278,12 @@ body {
   }
   .dedication {
     bottom: 72px;
+  }
+  .hint {
+    font-size: 0.85rem;
+    bottom: 62px;
+  }
+  .hint.raised {
+    bottom: 122px;
   }
 }

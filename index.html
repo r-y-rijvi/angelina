@@ -12,7 +12,7 @@
     href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,400;0,500;1,400;1,500;1,600&family=Inter:wght@300;400;500&display=swap"
     rel="stylesheet"
   />
-  <link rel="stylesheet" href="css/style.css" />
+  <link rel="stylesheet" href="css/style.css?v=2" />
   <script type="importmap">
     {
       "imports": {
@@ -23,20 +23,33 @@
   </script>
 </head>
 <body>
-  <canvas id="scene-canvas" aria-label="Interactive 3D heart flower garden transforming into Angelina's petal portrait"></canvas>
+  <canvas id="scene-canvas" aria-label="Interactive 3D heart flower garden transforming into Angelina's floral portrait"></canvas>
 
   <!-- Subtle vignette overlay for cinematic depth -->
   <div class="vignette" aria-hidden="true"></div>
 
-  <!-- Final poetic line beneath Angelina's floating petal portrait -->
+  <!-- Final poetic line beneath Angelina's floating floral portrait -->
   <div id="dedication" class="dedication" aria-live="polite">
     <p class="dedication-line">every flower led me to you</p>
   </div>
 
-  <!-- Minimal floating control bar (fades gently when idle) -->
+  <!-- Whisper-soft contextual interaction hint -->
+  <p id="hint" class="hint" aria-live="polite"></p>
+
+  <!-- Minimal floating control bar -->
   <nav id="controls" class="controls" aria-label="Scene controls">
-    <button id="btn-replay" class="ctrl-btn" type="button" title="Replay from the beginning">
-      <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    <button id="btn-play" class="ctrl-btn icon-only" type="button" title="Play / Pause journey" aria-pressed="true">
+      <svg id="icon-pause" viewBox="0 0 24 24" width="14" height="14" fill="currentColor" aria-hidden="true">
+        <rect x="6" y="4" width="4" height="16" rx="1" />
+        <rect x="14" y="4" width="4" height="16" rx="1" />
+      </svg>
+      <svg id="icon-play" class="hidden" viewBox="0 0 24 24" width="14" height="14" fill="currentColor" aria-hidden="true">
+        <polygon points="6 4 20 12 6 20 6 4" />
+      </svg>
+    </button>
+
+    <button id="btn-replay" class="ctrl-btn" type="button" title="Replay the full journey once">
+      <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
         <path d="M3 12a9 9 0 1 0 3-6.7L3 8" />
         <path d="M3 3v5h5" />
       </svg>
@@ -46,10 +59,10 @@
     <div class="divider" aria-hidden="true"></div>
 
     <div class="chapter-dots" role="group" aria-label="Chapters">
-      <button class="chapter-btn active" type="button" data-time="0.0" title="Heart Garden">Garden</button>
-      <button class="chapter-btn" type="button" data-time="3.6" title="Bloom Glide">Blooms</button>
-      <button class="chapter-btn" type="button" data-time="6.9" title="Moonlit Vortex">Sky</button>
-      <button class="chapter-btn" type="button" data-time="11.2" title="Petal Portrait">Her</button>
+      <button class="chapter-btn active" type="button" data-stage="garden" title="Explore &amp; play with the moonlit heart garden">Garden</button>
+      <button class="chapter-btn" type="button" data-stage="blooms" title="Play among the roses &amp; daisies">Blooms</button>
+      <button class="chapter-btn" type="button" data-stage="sky" title="Swirl through the moonlit butterflies">Sky</button>
+      <button class="chapter-btn" type="button" data-stage="her" title="Interact with Angelina's portrait">Her</button>
     </div>
 
     <div class="divider" aria-hidden="true"></div>
@@ -78,6 +91,6 @@
     <p>planting every flower&hellip;</p>
   </div>
 
-  <script type="module" src="js/main.js?v=7"></script>
+  <script type="module" src="js/main.js?v=10"></script>
 </body>
 </html>
