@@ -18,164 +18,287 @@ function finalize(canvas, repeat = false) {
 }
 
 /**
- * 1. White glowing daisy with layered fine ray petals & warm golden core
+ * 1. Lush moonlit ivory daisy with layered curved petals, lavender shadow depth & textured golden center
  */
-export function createDaisyTexture(size = 256, tint = '#ffffff', coreColor = '#ffcb3d') {
+export function createDaisyTexture(size = 512, tint = '#f9f7ff', shadow = '#c8c0e4', coreColor = '#ffcb42') {
   const [c, ctx] = makeCanvas(size);
   const cx = size / 2;
   const cy = size / 2;
-  const r = size * 0.44;
+  const r = size * 0.46;
 
-  // Soft outer glow halo
-  const halo = ctx.createRadialGradient(cx, cy, r * 0.1, cx, cy, r * 1.12);
-  halo.addColorStop(0, 'rgba(255,245,220,0.42)');
-  halo.addColorStop(0.55, 'rgba(255,220,245,0.12)');
-  halo.addColorStop(1, 'rgba(0,0,0,0)');
-  ctx.fillStyle = halo;
-  ctx.fillRect(0, 0, size, size);
-
-  const petals = 18;
-  for (let layer = 0; layer < 2; layer++) {
-    const count = petals;
-    const angleOffset = layer * (Math.PI / count);
-    const scale = layer === 0 ? 1.0 : 0.88;
-    for (let i = 0; i < count; i++) {
-      const a = (i / count) * Math.PI * 2 + angleOffset;
-      ctx.save();
-      ctx.translate(cx, cy);
-      ctx.rotate(a);
-      const grad = ctx.createLinearGradient(0, 0, r * scale, 0);
-      grad.addColorStop(0, 'rgba(255,235,195,0.92)');
-      grad.addColorStop(0.35, tint);
-      grad.addColorStop(0.92, tint);
-      grad.addColorStop(1, 'rgba(255,255,255,0.08)');
-      ctx.fillStyle = grad;
-      ctx.beginPath();
-      ctx.ellipse(r * 0.56 * scale, 0, r * 0.42 * scale, r * 0.105 * (layer === 0 ? 1 : 0.85), 0, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.restore();
-    }
-  }
-
-  // Golden textured center
-  const cg = ctx.createRadialGradient(cx - r * 0.05, cy - r * 0.05, r * 0.02, cx, cy, r * 0.25);
-  cg.addColorStop(0, '#fff7be');
-  cg.addColorStop(0.45, coreColor);
-  cg.addColorStop(0.88, '#c86a12');
-  cg.addColorStop(1, 'rgba(120,40,0,0)');
-  ctx.fillStyle = cg;
+  // Soften ambient shadow underneath center only (no dark outer border ring for cutout alphaTest!)
+  const backShadow = ctx.createRadialGradient(cx, cy, r * 0.08, cx, cy, r * 0.52);
+  backShadow.addColorStop(0, 'rgba(26,16,52,0.42)');
+  backShadow.addColorStop(1, 'rgba(0,0,0,0)');
+  ctx.fillStyle = backShadow;
   ctx.beginPath();
-  ctx.arc(cx, cy, r * 0.24, 0, Math.PI * 2);
+  ctx.arc(cx, cy, r * 0.52, 0, Math.PI * 2);
   ctx.fill();
 
-  return finalize(c);
-}
-
-/**
- * 2. Lush layered rose / peony blossom (for hero golden rose & heart carpet!)
- */
-export function createRoseTexture(size = 256, inner = '#fff5cf', mid = '#ffbe4a', outer = '#e06418') {
-  const [c, ctx] = makeCanvas(size);
-  const cx = size / 2;
-  const cy = size / 2;
-  const r = size * 0.45;
-
-  const halo = ctx.createRadialGradient(cx, cy, r * 0.05, cx, cy, r * 1.15);
-  halo.addColorStop(0, inner);
-  halo.addColorStop(0.4, outer + '44');
-  halo.addColorStop(1, 'rgba(0,0,0,0)');
-  ctx.fillStyle = halo;
-  ctx.fillRect(0, 0, size, size);
-
-  const rings = [
-    { n: 7, rad: 0.58, rx: 0.40, ry: 0.31, col: outer, alpha: 0.92 },
-    { n: 6, rad: 0.44, rx: 0.34, ry: 0.26, col: mid, alpha: 0.94 },
-    { n: 5, rad: 0.28, rx: 0.26, ry: 0.21, col: mid, alpha: 0.96 },
-    { n: 5, rad: 0.14, rx: 0.18, ry: 0.14, col: inner, alpha: 1.0 },
+  const layers = [
+    { count: 16, scale: 1.0, width: 0.145, offset: 0, tip: tint, base: shadow },
+    { count: 14, scale: 0.88, width: 0.13, offset: Math.PI / 14, tip: '#ffffff', base: tint },
   ];
 
-  rings.forEach((ring, ri) => {
-    for (let i = 0; i < ring.n; i++) {
-      const a = (i / ring.n) * Math.PI * 2 + ri * 0.63;
+  layers.forEach((L) => {
+    for (let i = 0; i < L.count; i++) {
+      const a = (i / L.count) * Math.PI * 2 + L.offset + Math.sin(i * 3.7) * 0.04;
+      const len = r * L.scale * (0.94 + 0.06 * Math.cos(i * 5.1));
       ctx.save();
       ctx.translate(cx, cy);
       ctx.rotate(a);
-      const grad = ctx.createRadialGradient(
-        r * ring.rad * 0.65, 0, r * 0.03,
-        r * ring.rad, 0, r * ring.rx
-      );
-      grad.addColorStop(0, inner);
-      grad.addColorStop(0.55, ring.col);
-      grad.addColorStop(1, outer);
-      ctx.globalAlpha = ring.alpha;
+
+      // Soft petal separation shadow (skip on outermost ring so zero dark rim bleeds!)
+      if (L.scale < 1.0) {
+        ctx.fillStyle = 'rgba(28, 18, 52, 0.24)';
+        ctx.beginPath();
+        ctx.ellipse(len * 0.54, len * 0.02, len * 0.41, len * L.width * 0.92, 0, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Velvety moonlight gradient along each curved petal
+      const grad = ctx.createLinearGradient(r * 0.12, 0, len, 0);
+      grad.addColorStop(0, L.base);
+      grad.addColorStop(0.32, L.tip);
+      grad.addColorStop(0.86, '#ffffff');
+      grad.addColorStop(1, 'rgba(235,230,255,0.72)');
       ctx.fillStyle = grad;
+
       ctx.beginPath();
-      ctx.ellipse(r * ring.rad * 0.85, 0, r * ring.rx, r * ring.ry, 0.25, 0, Math.PI * 2);
+      ctx.moveTo(r * 0.14, 0);
+      ctx.bezierCurveTo(len * 0.35, -len * L.width * 1.15, len * 0.88, -len * L.width * 0.92, len * 0.98, 0);
+      ctx.bezierCurveTo(len * 0.88, len * L.width * 0.92, len * 0.35, len * L.width * 1.15, r * 0.14, 0);
+      ctx.closePath();
       ctx.fill();
 
-      // Delicate glowing petal rim
-      ctx.strokeStyle = 'rgba(255,250,235,0.45)';
-      ctx.lineWidth = size * 0.008;
+      // Delicate central crease line
+      ctx.strokeStyle = 'rgba(195,185,228,0.34)';
+      ctx.lineWidth = size * 0.004;
+      ctx.beginPath();
+      ctx.moveTo(r * 0.18, 0);
+      ctx.lineTo(len * 0.84, 0);
       ctx.stroke();
       ctx.restore();
     }
   });
 
-  ctx.globalAlpha = 1;
-  const centerGlow = ctx.createRadialGradient(cx, cy, 0, cx, cy, r * 0.18);
-  centerGlow.addColorStop(0, 'rgba(255,255,240,0.95)');
-  centerGlow.addColorStop(1, 'rgba(255,210,120,0)');
-  ctx.fillStyle = centerGlow;
+  // Plush textured golden stamen cushion center
+  const cr = r * 0.23;
+  const cg = ctx.createRadialGradient(cx - cr * 0.22, cy - cr * 0.22, cr * 0.08, cx, cy, cr);
+  cg.addColorStop(0, '#fff7be');
+  cg.addColorStop(0.45, coreColor);
+  cg.addColorStop(0.85, '#b85c0c');
+  cg.addColorStop(1, '#6e2c04');
+  ctx.fillStyle = cg;
   ctx.beginPath();
-  ctx.arc(cx, cy, r * 0.18, 0, Math.PI * 2);
+  ctx.arc(cx, cy, cr, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Golden pollen stipple dots
+  for (let i = 0; i < 64; i++) {
+    const rad = Math.sqrt(i / 64) * cr * 0.84;
+    const ang = i * 2.39996;
+    const px = cx + Math.cos(ang) * rad;
+    const py = cy + Math.sin(ang) * rad;
+    ctx.fillStyle = i % 3 === 0 ? 'rgba(255,252,215,0.85)' : 'rgba(255,195,60,0.75)';
+    ctx.beginPath();
+    ctx.arc(px, py, size * (0.008 + (i % 2) * 0.003), 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  return finalize(c);
+}
+
+/**
+ * 2. Lush layered velvet garden rose / peony / ranunculus with moonlight rim highlights
+ */
+export function createRoseTexture(size = 512, inner = '#fff4cf', mid = '#ffae44', outer = '#b83c18', rim = '#fff0d8') {
+  const [c, ctx] = makeCanvas(size);
+  const cx = size / 2;
+  const cy = size / 2;
+  const r = size * 0.45;
+
+  const rings = [
+    { n: 9, rad: 0.62, rx: 0.36, ry: 0.30, col: outer, shadow: '#260812' },
+    { n: 8, rad: 0.48, rx: 0.33, ry: 0.27, col: mid, shadow: outer },
+    { n: 7, rad: 0.34, rx: 0.28, ry: 0.23, col: mid, shadow: outer },
+    { n: 6, rad: 0.21, rx: 0.22, ry: 0.18, col: inner, shadow: mid },
+    { n: 5, rad: 0.10, rx: 0.15, ry: 0.12, col: '#fffdf2', shadow: inner },
+  ];
+
+  rings.forEach((ring, ri) => {
+    for (let i = 0; i < ring.n; i++) {
+      const a = (i / ring.n) * Math.PI * 2 + ri * 0.72 + Math.sin(i * 4.3 + ri) * 0.08;
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.rotate(a);
+
+      // Soft velvet inner shadow between whorls (tucked inside petal silhouette — zero dark rim!)
+      if (ri > 0) {
+        ctx.fillStyle = 'rgba(20, 4, 18, 0.32)';
+        ctx.beginPath();
+        ctx.ellipse(r * ring.rad * 0.78, r * 0.02, r * ring.rx * 0.96, r * ring.ry * 0.96, 0.18, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      const grad = ctx.createRadialGradient(
+        r * ring.rad * 0.52, -r * 0.04, r * 0.04,
+        r * ring.rad * 0.90, 0, r * ring.rx * 1.15
+      );
+      grad.addColorStop(0, ring.shadow);
+      grad.addColorStop(0.45, ring.col);
+      grad.addColorStop(0.88, ri >= 2 ? inner : mid);
+      grad.addColorStop(1, rim);
+      ctx.fillStyle = grad;
+
+      ctx.beginPath();
+      ctx.ellipse(r * ring.rad * 0.82, 0, r * ring.rx, r * ring.ry, 0.18, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Delicate silvery moonlight rim along outer edge of curled petal (no dark outline!)
+      ctx.strokeStyle = 'rgba(255,248,238,0.52)';
+      ctx.lineWidth = size * 0.0055;
+      ctx.stroke();
+      ctx.restore();
+    }
+  });
+
+  // Soft warm heart glow
+  const heartGlow = ctx.createRadialGradient(cx, cy, 0, cx, cy, r * 0.20);
+  heartGlow.addColorStop(0, 'rgba(255,254,238,0.92)');
+  heartGlow.addColorStop(0.55, 'rgba(255,216,142,0.35)');
+  heartGlow.addColorStop(1, 'rgba(255,180,100,0)');
+  ctx.fillStyle = heartGlow;
+  ctx.beginPath();
+  ctx.arc(cx, cy, r * 0.20, 0, Math.PI * 2);
   ctx.fill();
 
   return finalize(c);
 }
 
 /**
- * 3. Glowing rounded cosmos / hibiscus / anemone blossom
+ * 3. Velvety moonlit dahlia / cosmos / anemone / hydrangea blossom with delicate petal creases
  */
-export function createBlossomTexture(size = 256, petalCount = 7, cInner = '#ffd5f0', cOuter = '#ff3898', core = '#ffdc58') {
+export function createBlossomTexture(size = 512, petalCount = 10, cInner = '#ffd5f0', cOuter = '#e02482', cShadow = '#4a0830', core = '#ffd95e') {
   const [c, ctx] = makeCanvas(size);
   const cx = size / 2;
   const cy = size / 2;
-  const r = size * 0.44;
+  const r = size * 0.45;
 
-  const halo = ctx.createRadialGradient(cx, cy, r * 0.08, cx, cy, r * 1.15);
-  halo.addColorStop(0, cInner + '88');
-  halo.addColorStop(0.55, cOuter + '26');
-  halo.addColorStop(1, 'rgba(0,0,0,0)');
-  ctx.fillStyle = halo;
-  ctx.fillRect(0, 0, size, size);
+  for (let layer = 0; layer < 2; layer++) {
+    const cnt = layer === 0 ? petalCount : Math.max(6, petalCount - 2);
+    const sc = layer === 0 ? 1.0 : 0.78;
+    const off = layer * (Math.PI / cnt);
+    for (let i = 0; i < cnt; i++) {
+      const a = (i / cnt) * Math.PI * 2 + off + Math.sin(i * 3.1) * 0.04;
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.rotate(a);
 
-  for (let i = 0; i < petalCount; i++) {
-    const a = (i / petalCount) * Math.PI * 2;
-    ctx.save();
-    ctx.translate(cx, cy);
-    ctx.rotate(a);
-    const grad = ctx.createRadialGradient(r * 0.16, 0, r * 0.02, r * 0.56, 0, r * 0.45);
-    grad.addColorStop(0, cInner);
-    grad.addColorStop(0.52, cOuter);
-    grad.addColorStop(1, cOuter + '15');
-    ctx.fillStyle = grad;
-    ctx.beginPath();
-    ctx.moveTo(0, 0);
-    ctx.bezierCurveTo(r * 0.25, -r * 0.36, r * 0.85, -r * 0.38, r * 0.96, 0);
-    ctx.bezierCurveTo(r * 0.85, r * 0.38, r * 0.25, r * 0.36, 0, 0);
-    ctx.fill();
-    ctx.restore();
+      // Inner layer crevice shadow (outer layer silhouette stays bright & crisp!)
+      if (layer > 0) {
+        ctx.fillStyle = 'rgba(18, 6, 32, 0.28)';
+        ctx.beginPath();
+        ctx.moveTo(0, 0);
+        ctx.bezierCurveTo(r * 0.25 * sc, -r * 0.32 * sc, r * 0.82 * sc, -r * 0.34 * sc, r * 0.92 * sc, r * 0.02);
+        ctx.bezierCurveTo(r * 0.82 * sc, r * 0.35 * sc, r * 0.25 * sc, r * 0.32 * sc, 0, 0);
+        ctx.fill();
+      }
+
+      const grad = ctx.createLinearGradient(0, 0, r * 0.96 * sc, 0);
+      grad.addColorStop(0, cShadow);
+      grad.addColorStop(0.28, cOuter);
+      grad.addColorStop(0.76, cInner);
+      grad.addColorStop(1, '#ffffff');
+      ctx.fillStyle = grad;
+
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.bezierCurveTo(r * 0.22 * sc, -r * 0.33 * sc, r * 0.84 * sc, -r * 0.35 * sc, r * 0.95 * sc, 0);
+      ctx.bezierCurveTo(r * 0.84 * sc, r * 0.35 * sc, r * 0.22 * sc, r * 0.33 * sc, 0, 0);
+      ctx.closePath();
+      ctx.fill();
+
+      // Delicate silky vein highlights
+      ctx.strokeStyle = 'rgba(255,255,255,0.22)';
+      ctx.lineWidth = size * 0.0035;
+      [-0.08, 0, 0.08].forEach((vy) => {
+        ctx.beginPath();
+        ctx.moveTo(r * 0.14 * sc, 0);
+        ctx.quadraticCurveTo(r * 0.50 * sc, r * vy * sc, r * 0.82 * sc, r * vy * 1.4 * sc);
+        ctx.stroke();
+      });
+      ctx.restore();
+    }
   }
 
-  const cg = ctx.createRadialGradient(cx, cy, 0, cx, cy, r * 0.2);
+  // Glowing golden stamen cluster
+  const cr = r * 0.19;
+  const cg = ctx.createRadialGradient(cx, cy, 0, cx, cy, cr);
   cg.addColorStop(0, '#fffce0');
-  cg.addColorStop(0.5, core);
-  cg.addColorStop(1, 'rgba(255,100,0,0)');
+  cg.addColorStop(0.55, core);
+  cg.addColorStop(1, 'rgba(180,70,10,0.9)');
   ctx.fillStyle = cg;
   ctx.beginPath();
-  ctx.arc(cx, cy, r * 0.2, 0, Math.PI * 2);
+  ctx.arc(cx, cy, cr, 0, Math.PI * 2);
   ctx.fill();
 
+  for (let i = 0; i < 18; i++) {
+    const a = (i / 18) * Math.PI * 2;
+    const rad = cr * (1.05 + (i % 2) * 0.26);
+    ctx.strokeStyle = 'rgba(255,235,160,0.7)';
+    ctx.lineWidth = size * 0.004;
+    ctx.beginPath();
+    ctx.moveTo(cx, cy);
+    ctx.lineTo(cx + Math.cos(a) * rad, cy + Math.sin(a) * rad);
+    ctx.stroke();
+    ctx.fillStyle = '#fff9d6';
+    ctx.beginPath();
+    ctx.arc(cx + Math.cos(a) * rad, cy + Math.sin(a) * rad, size * 0.008, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  return finalize(c);
+}
+
+/**
+ * 3b. Delicate moonlight baby's-breath / fairy blossom cluster (7 tiny glowing florets!)
+ */
+export function createClusterTexture(size = 512) {
+  const [c, ctx] = makeCanvas(size);
+  const cx = size / 2;
+  const cy = size / 2;
+  const spots = [
+    [0, 0, 0.23, '#fffdf9'],
+    [-0.24, -0.18, 0.19, '#f2e8ff'],
+    [0.24, -0.17, 0.18, '#ffeaf6'],
+    [-0.22, 0.21, 0.17, '#ffffff'],
+    [0.22, 0.22, 0.19, '#eef2ff'],
+    [0.02, -0.32, 0.15, '#fff6fa'],
+    [-0.02, 0.30, 0.15, '#fffdf2'],
+  ];
+  spots.forEach(([ox, oy, rs, col]) => {
+    const fx = cx + ox * size;
+    const fy = cy + oy * size;
+    const fr = rs * size * 0.56;
+    for (let k = 0; k < 5; k++) {
+      const a = (k / 5) * Math.PI * 2;
+      const px = fx + Math.cos(a) * fr * 0.56;
+      const py = fy + Math.sin(a) * fr * 0.56;
+      const g = ctx.createRadialGradient(px, py, 0, px, py, fr * 0.62);
+      g.addColorStop(0, '#ffffff');
+      g.addColorStop(0.6, col);
+      g.addColorStop(1, 'rgba(235,220,255,0)');
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.arc(px, py, fr * 0.62, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.fillStyle = '#ffe588';
+    ctx.beginPath();
+    ctx.arc(fx, fy, fr * 0.22, 0, Math.PI * 2);
+    ctx.fill();
+  });
   return finalize(c);
 }
 

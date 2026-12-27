@@ -7,12 +7,13 @@ import {
   createDaisyTexture,
   createRoseTexture,
   createBlossomTexture,
+  createClusterTexture,
   createButterflyWingTexture,
   createPetalAtlasTexture,
   createGlowDotTexture,
   createMoonTexture,
   createPortraitGlowTexture,
-} from './textures.js?v=3';
+} from './textures.js?v=5';
 import { DreamAudio } from './audio.js';
 
 // ---------- TIMELINE (seconds) ----------
@@ -237,126 +238,190 @@ moon.position.set(1.2, 23, -36);
 moon.scale.set(22, 22, 1);
 scene.add(moon);
 
-// ---------- HEART GARDEN GROUP (~3,800 glowing blossoms!) ----------
+// ---------- HEART GARDEN GROUP (~5,200 depth-sorted 3D cupped moonlit blossoms!) ----------
 const gardenGroup = new THREE.Group();
 scene.add(gardenGroup);
 
-// Subtle glowing heart-shaped mossy bed beneath the flowers so there are zero harsh gaps
+// Ethereal silvery-lavender moonlit meadow mist halo around the heart garden bed
+const mistGeo = new THREE.PlaneGeometry(46, 42);
+mistGeo.rotateX(-Math.PI / 2);
+const mistMat = new THREE.ShaderMaterial({
+  transparent: true,
+  depthWrite: false,
+  uniforms: {
+    uOpacity: { value: 1.0 },
+    uTime: { value: 0 },
+  },
+  vertexShader: `
+    varying vec2 vUv;
+    void main() {
+      vUv = uv;
+      gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+    }
+  `,
+  fragmentShader: `
+    uniform float uOpacity;
+    uniform float uTime;
+    varying vec2 vUv;
+    void main() {
+      vec2 p = (vUv - 0.5) * 2.0;
+      float d = length(p * vec2(0.92, 1.05));
+      float mist = smoothstep(1.05, 0.12, d);
+      float drift = 0.85 + 0.15 * sin(p.x * 3.8 + uTime * 0.25) * cos(p.y * 3.4 - uTime * 0.18);
+      // Silvery moonlit indigo-lavender outer glow deepening near the heart bed
+      vec3 outerCol = vec3(0.06, 0.05, 0.16);
+      vec3 innerCol = vec3(0.18, 0.13, 0.34);
+      vec3 col = mix(outerCol, innerCol, smoothstep(0.9, 0.2, d)) * drift;
+      // Soft moonlight sheen falling across the upper lobe of the garden
+      float beam = exp(-pow(p.x - 0.12, 2.0) * 3.2 - pow(p.y - 0.38, 2.0) * 2.4);
+      col += vec3(0.16, 0.18, 0.30) * beam;
+      gl_FragColor = vec4(col, mist * 0.62 * uOpacity);
+    }
+  `,
+});
+const mistMesh = new THREE.Mesh(mistGeo, mistMat);
+mistMesh.position.y = -0.32;
+gardenGroup.add(mistMesh);
+
+// Lush velvet mossy heart bed tucked cleanly inside the ivory daisy border
+// NOTE: bedMesh uses rotation.x = -Math.PI/2 which maps local (x, y) -> world (x, 0, -y),
+// so use (hx, hy) here to align 100% EXACTLY with flowers at (hx, y, -hy)!
 const heartShape = new THREE.Shape();
-for (let i = 0; i <= 140; i++) {
-  const t = (i / 140) * Math.PI * 2;
-  const [hx, hy] = heartPoint(t, 0.425);
-  if (i === 0) heartShape.moveTo(hx, -hy);
-  else heartShape.lineTo(hx, -hy);
+for (let i = 0; i <= 160; i++) {
+  const t = (i / 160) * Math.PI * 2;
+  const [hx, hy] = heartPoint(t, 0.402);
+  if (i === 0) heartShape.moveTo(hx, hy);
+  else heartShape.lineTo(hx, hy);
 }
 const bedGeo = new THREE.ShapeGeometry(heartShape, 64);
 const bedMat = new THREE.MeshBasicMaterial({
-  color: '#12041f',
+  color: '#1b0b2d',
   transparent: true,
-  opacity: 0.78,
+  opacity: 0.92,
   side: THREE.DoubleSide,
 });
 const bedMesh = new THREE.Mesh(bedGeo, bedMat);
 bedMesh.rotation.x = -Math.PI / 2;
-bedMesh.position.y = -0.18;
+bedMesh.position.y = -0.14;
 gardenGroup.add(bedMesh);
 
-// Generate rich flower textures (7 lush luminous flower types!)
+// 8 Gorgeous Moonlit Painterly Flower Varieties (512x512 crisp shaded textures!)
 const flowerTextures = [
-  createDaisyTexture(256, '#fffdf9', '#ffd13f'), // 0: crisp white daisy (border + field)
-  createRoseTexture(256, '#fff5cc', '#ffba38', '#df5a12'), // 1: golden glowing rose
-  createBlossomTexture(256, 8, '#ffe0f5', '#ff2d95', '#ffda5c'), // 2: hot-pink magenta cosmos
-  createBlossomTexture(256, 9, '#f0d8ff', '#a83dff', '#ffce60'), // 3: electric orchid / violet
-  createBlossomTexture(256, 6, '#ffe4d8', '#ff6438', '#ffd85e'), // 4: coral / hibiscus orange
-  createRoseTexture(256, '#ffd8ec', '#ff4d9e', '#9c1258'), // 5: ruby magenta peony
-  createBlossomTexture(256, 10, '#dcecff', '#4f88ff', '#ffe278'), // 6: twilight periwinkle
+  createDaisyTexture(512, '#faf8ff', '#c6bee2', '#ffcb40'),                                 // 0: moonlight ivory daisy
+  createRoseTexture(512, '#fff5d2', '#ffb13c', '#b83e18', '#fff0d6'),                       // 1: golden-amber garden rose
+  createRoseTexture(512, '#ffeaf4', '#ff64aa', '#8e144e', '#ffd8eb'),                       // 2: blush-pink velvet peony
+  createBlossomTexture(512, 12, '#ffaad6', '#cc1b74', '#400626', '#ffde64'),                // 3: deep magenta dahlia
+  createBlossomTexture(512, 9, '#e9d2ff', '#9c40ec', '#2e0854', '#ffd868'),                 // 4: electric orchid cosmos
+  createBlossomTexture(512, 10, '#cadfff', '#3b6fe6', '#101d5c', '#ffe47a'),                // 5: twilight sapphire anemone
+  createBlossomTexture(512, 6, '#ffe2d2', '#f26242', '#6a121c', '#ffd964'),                 // 6: soft peach-coral poppy
+  createClusterTexture(512),                                                                 // 7: moonlight baby's-breath
 ];
 
-// Build flower instances grouped by texture using InstancedMesh with fairy-light shader!
+// Build flower instances grouped by texture — ALL properly depth-buffered (`depthWrite: true`)!
 const flowerBuckets = flowerTextures.map(() => []);
 
 function addFlower(bucketIdx, x, y, z, scale, tiltX, tiltZ, rotY, tintColor, seed) {
   flowerBuckets[bucketIdx].push({ x, y, z, scale, tiltX, tiltZ, rotY, tintColor, seed });
 }
 
-// 1. Lush fluffy WHITE border sculpting the crisp heart outline!
-const BORDER_COUNT = 720;
+// 1. Plush double-layered MOONLIT IVORY DAISY & PEARL border sculpting the heart!
+const BORDER_COUNT = 1020;
 for (let i = 0; i < BORDER_COUNT; i++) {
-  const t = (i / BORDER_COUNT) * Math.PI * 2 + (rand() - 0.5) * 0.02;
-  const ring = rand() < 0.55 ? 0.99 + (rand() - 0.5) * 0.055 : 0.93 + (rand() - 0.5) * 0.06;
-  const [hx, hy] = heartPoint(t, 0.42 * ring);
-  const y = 0.05 + rand() * 0.32;
-  const s = 0.52 + rand() * 0.44;
-  const col = new THREE.Color('#e6dde6').lerp(new THREE.Color('#f0c8dc'), rand() * 0.32);
-  addFlower(0, hx, y, -hy, s, (rand() - 0.5) * 0.48, (rand() - 0.5) * 0.48, rand() * Math.PI * 2, col, rand());
+  const t = (i / BORDER_COUNT) * Math.PI * 2 + (rand() - 0.5) * 0.018;
+  const ring = rand() < 0.45
+    ? 1.00 + (rand() - 0.5) * 0.05
+    : rand() < 0.80
+      ? 0.94 + (rand() - 0.5) * 0.06
+      : 0.89 + (rand() - 0.5) * 0.05;
+  const [hx, hy] = heartPoint(t, 0.422 * ring);
+  const y = 0.10 + (1.0 - Math.abs(ring - 0.95) * 6.0) * 0.14 + rand() * 0.28;
+  const s = 0.50 + rand() * 0.48;
+  const useCluster = rand() < 0.18;
+  const col = new THREE.Color('#dfe4f6').lerp(new THREE.Color('#d4cae8'), rand() * 0.35);
+  addFlower(useCluster ? 7 : 0, hx, y, -hy, s, (rand() - 0.5) * 0.56, (rand() - 0.5) * 0.56, rand() * Math.PI * 2, col, rand());
 }
 
-// 2. Dense vibrant inner heart carpet (~2,950 blossoms!)
-const INNER_COUNT = 2950;
+// 2. Dense overflowing velvet moonlit flower meadow (~4,100 blossoms — perfectly mixed colors!)
+const INNER_COUNT = 4100;
 for (let i = 0; i < INNER_COUNT; i++) {
-  // Rejection-free polar distribution inside heart curve (sqrt bias fills evenly!)
   const t = rand() * Math.PI * 2;
-  const r = Math.pow(rand(), 0.55) * 0.92;
+  const r = Math.pow(rand(), 0.52) * 0.91;
   const [hx, hy] = heartPoint(t, 0.42 * r);
   const z = -hy;
-  const bucket = (() => {
-    const p = rand();
-    if (p < 0.22) return 2; // hot pink cosmos
-    if (p < 0.39) return 3; // orchid / violet
-    if (p < 0.54) return 0; // white daisy
-    if (p < 0.68) return 1; // golden rose
-    if (p < 0.80) return 5; // ruby peony
-    if (p < 0.91) return 4; // coral hibiscus
-    return 6;               // periwinkle
-  })();
-  // Gentle mounded height variation across the garden
-  const mound = (1 - r * r) * 0.35;
-  const y = 0.04 + mound + rand() * 0.44;
-  const s = 0.44 + rand() * 0.62;
-  const brightness = 0.68 + rand() * 0.26;
-  const col = new THREE.Color(brightness, brightness * (0.92 + rand() * 0.08), brightness);
-  addFlower(bucket, hx, y, z, s, (rand() - 0.5) * 0.58, (rand() - 0.5) * 0.58, rand() * Math.PI * 2, col, rand());
+  const p = rand();
+  let bucket = 2;
+  if (p < 0.21) bucket = 2;       // blush-pink velvet peony
+  else if (p < 0.38) bucket = 3;  // deep magenta dahlia
+  else if (p < 0.53) bucket = 4;  // electric orchid cosmos
+  else if (p < 0.66) bucket = 5;  // twilight sapphire anemone
+  else if (p < 0.77) bucket = 0;  // moonlight ivory daisy
+  else if (p < 0.87) bucket = 1;  // golden-amber rose
+  else if (p < 0.94) bucket = 6;  // coral-peach poppy
+  else bucket = 7;                // delicate baby's-breath sparkles
+
+  // Lush mounded meadow topography (gentle hills & soft shadow valleys!)
+  const mound = (1 - r * r) * 0.38 + Math.sin(hx * 0.8 + z * 0.7) * 0.08;
+  const y = 0.04 + mound + rand() * 0.46;
+  const s = (bucket === 7 ? 0.38 : 0.42) + rand() * 0.58;
+  // Silvery moonlight wash on upper lobe deepening into rich velvet shadows toward the tip
+  const moonLit = 0.56 + 0.22 * (1.0 - r) + 0.14 * Math.max(0, -z * 0.16);
+  const col = new THREE.Color(moonLit * 0.95, moonLit * 0.92, Math.min(1.0, moonLit * 1.06));
+  addFlower(bucket, hx, y, z, s, (rand() - 0.5) * 0.62, (rand() - 0.5) * 0.62, rand() * Math.PI * 2, col, rand());
 }
 
-// 3. Hero big daisies & luminous golden rose right along the Chapter 2 glide path!
+// 3. Hero big moonlit daisies & lush golden-amber rose along the Chapter 2 glide path!
 const heroDaisies = [
-  [-0.9, 0.65, 2.2, 1.35],
-  [0.2, 0.72, 2.5, 1.48],
-  [1.15, 0.62, 1.9, 1.25],
-  [-1.75, 0.58, 1.6, 1.2],
-  [0.75, 0.66, 0.8, 1.32],
-  [-0.55, 0.55, 0.5, 1.15],
-  [2.1, 0.60, 1.2, 1.28],
+  [-1.05, 0.72, 2.35, 1.38],
+  [0.18, 0.80, 2.65, 1.48],
+  [1.22, 0.68, 2.05, 1.24],
+  [-1.82, 0.64, 1.55, 1.18],
+  [0.82, 0.74, 0.85, 1.30],
+  [2.15, 0.65, 1.25, 1.22],
 ];
 heroDaisies.forEach(([x, y, z, s]) => {
-  addFlower(0, x, y, z, s, 0.25 + (rand() - 0.5) * 0.2, (rand() - 0.5) * 0.25, rand() * Math.PI * 2, new THREE.Color('#ffffff'), rand());
+  addFlower(0, x, y, z, s, 0.24 + (rand() - 0.5) * 0.18, (rand() - 0.5) * 0.22, rand() * Math.PI * 2, new THREE.Color('#fafaff'), rand());
 });
+// Hero Golden-Amber Rose cluster & companion velvet peonies (00:05 video moment!)
+addFlower(1, -0.35, 1.05, -0.70, 2.15, 0.42, -0.14, 0.35, new THREE.Color('#fff4d8'), 0.2);
+addFlower(1, 1.38, 0.78, -1.62, 1.48, 0.36, 0.12, 1.2, new THREE.Color('#ffe8bc'), 0.5);
+addFlower(2, -1.55, 0.86, -1.08, 1.42, 0.34, -0.16, 2.1, new THREE.Color('#ffdce9'), 0.8);
+addFlower(4, 0.92, 0.80, -2.05, 1.36, 0.34, 0.14, 0.8, new THREE.Color('#ecd8ff'), 0.4);
+addFlower(3, -0.95, 0.76, -1.85, 1.28, 0.32, -0.12, 1.6, new THREE.Color('#ffc4e2'), 0.6);
 
-// Hero Golden Rose cluster (matches 00:05 close-up!)
-addFlower(1, -0.35, 0.92, -0.65, 2.25, 0.52, -0.18, 0.4, new THREE.Color('#fff2d2'), 0.2);
-addFlower(1, 1.35, 0.72, -1.55, 1.55, 0.42, 0.14, 1.2, new THREE.Color('#ffe2a6'), 0.5);
-addFlower(2, -1.5, 0.78, -1.1, 1.45, 0.36, -0.2, 2.1, new THREE.Color('#ffbfd8'), 0.8);
-addFlower(3, 0.85, 0.76, -2.0, 1.4, 0.38, 0.15, 0.8, new THREE.Color('#e2bfff'), 0.4);
+// Gently cupped 3D flower disc geometry (gives REAL sculptural curve from low angles!)
+function createCuppedFlowerGeo() {
+  const geo = new THREE.PlaneGeometry(1, 1, 6, 6);
+  const pos = geo.attributes.position;
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i);
+    const y = pos.getY(i);
+    const r2 = x * x + y * y;
+    // Soft upward bowl curl on petal tips!
+    pos.setZ(i, r2 * 0.32);
+  }
+  geo.rotateX(-Math.PI / 2);
+  geo.computeVertexNormals();
+  return geo;
+}
 
-// Build InstancedMesh per flower variety with custom twinkling ripple shader!
 const flowerMaterials = [];
-const flowerGeo = new THREE.PlaneGeometry(1, 1);
-flowerGeo.rotateX(-Math.PI / 2); // face upward naturally!
+const flowerGeo = createCuppedFlowerGeo();
+let flowersFading = false;
 
 const dummy = new THREE.Object3D();
 flowerBuckets.forEach((items, bIdx) => {
   if (!items.length) return;
+  // Rich velvety cutout alphaTest=0.62 eliminates 1px dark anti-aliased edge fringes cleanly!
   const mat = new THREE.MeshBasicMaterial({
     map: flowerTextures[bIdx],
-    transparent: true,
-    depthWrite: false,
+    alphaTest: 0.62,
+    transparent: false,
+    depthWrite: true,
+    depthTest: true,
     side: THREE.DoubleSide,
-    alphaTest: 0.04,
   });
 
-  // Inject fairy-light twinkle + radial ripple wave into MeshBasicMaterial cleanly
   const inst = new THREE.InstancedMesh(flowerGeo, mat, items.length);
-  const seedAttr = new Float32Array(items.length);
   const colorArr = new THREE.Color();
 
   items.forEach((f, i) => {
@@ -367,13 +432,10 @@ flowerBuckets.forEach((items, bIdx) => {
     inst.setMatrixAt(i, dummy.matrix);
     colorArr.copy(f.tintColor);
     inst.setColorAt(i, colorArr);
-    seedAttr[i] = f.seed;
   });
   inst.instanceMatrix.needsUpdate = true;
   if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
 
-  const basePositions = items.map((f) => [f.x, f.y, f.z, f.scale, f.seed]);
-  inst.userData = { basePositions };
   flowerMaterials.push(mat);
   gardenGroup.add(inst);
 });
@@ -618,7 +680,7 @@ portraitMesh.position.set(0, -0.1875, -0.05);
 portraitGroup.add(portraitMesh);
 
 const texLoader = new THREE.TextureLoader();
-texLoader.load('assets/her_floral.png?v=5', (tex) => {
+texLoader.load('assets/her_floral.png?v=8', (tex) => {
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.anisotropy = renderer.capabilities.getMaxAnisotropy ? renderer.capabilities.getMaxAnisotropy() : 4;
   tex.minFilter = THREE.LinearMipmapLinearFilter;
@@ -632,7 +694,7 @@ let petalMat = null;
 const atlasTex = createPetalAtlasTexture(512);
 
 async function loadPetalParticles() {
-  const res = await fetch('data/petals.bin?v=5');
+  const res = await fetch('data/petals.bin?v=8');
   const buf = await res.arrayBuffer();
   const dv = new DataView(buf);
   const count = dv.getUint32(0, true);
@@ -778,9 +840,9 @@ async function loadPetalParticles() {
         }
         pos.z += floatMask * rw * 0.85;
 
-        // Fade the face micro-layer (aLayer == 1) gracefully out once portrait settles
+        // Fade the face micro-layer (aLayer == 1) completely out once portrait settles
         // so her high-resolution face shines 100% silky, pure & speckle-free!
-        float faceSettle = (aLayer > 0.5 && aLayer < 1.5) ? mix(1.0, 0.03, smoothstep(0.62, 0.98, p)) : 1.0;
+        float faceSettle = (aLayer > 0.5 && aLayer < 1.5) ? mix(1.0, 0.0, smoothstep(0.60, 0.96, p)) : 1.0;
 
         vSparkle = 0.90 + 0.16 * sin(uTime * (2.0 + aSeed * 4.5) + aSeed * 36.0);
         vColor = aColor * (0.94 + max(0.0, rw) * 0.35);
@@ -985,15 +1047,26 @@ function updateScene(t, elapsed) {
   pollenMat.uniforms.uTime.value = elapsed;
 
   // Fade garden softly down as we ascend into the portrait sky
+  // Keep depthWrite=true opaque cutout while garden is at 100% (ZERO draw-order glitches!)
   const gardenFade = 1.0 - smooth(7.4, 11.2, t);
   gardenGroup.visible = gardenFade > 0.01;
+  mistMat.uniforms.uTime.value = elapsed;
   if (gardenGroup.visible) {
+    const needFade = gardenFade < 0.99;
+    if (needFade !== flowersFading) {
+      flowersFading = needFade;
+      flowerMaterials.forEach((m) => {
+        m.transparent = needFade;
+        m.depthWrite = !needFade;
+        m.needsUpdate = true;
+      });
+    }
     flowerMaterials.forEach((m) => {
       m.opacity = gardenFade;
     });
-    bedMat.opacity = 0.85 * gardenFade;
-    pollenMat.uniforms.uOpacity.value = 0.9 * gardenFade;
-    // Subtle fairy breathing on garden bed
+    bedMat.opacity = 0.92 * gardenFade;
+    mistMat.uniforms.uOpacity.value = gardenFade;
+    pollenMat.uniforms.uOpacity.value = 0.92 * gardenFade;
     gardenGroup.rotation.y = Math.sin(elapsed * 0.14) * 0.025;
   }
 

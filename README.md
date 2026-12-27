@@ -4,7 +4,7 @@ An interactive 3D Three.js tribute website: spiral down from a starry night sky 
 
 ## Features
 
-- **Heart-Shaped Flower Garden** — 3,700+ procedural luminous blossoms with crisp white border flowers, fairy-light variety, and golden floating pollen.
+- **Moonlit Heart-Shaped Flower Bed** — ~5,200 depth-sorted, cupped 3D blossoms across 8 painterly 512 px flower textures (ivory daisies, baby's-breath clusters, golden-amber roses, blush peonies, magenta dahlias, orchid cosmos, sapphire anemones, and coral poppies) nestled in a soft silvery-lavender moonlit mist halo.
 - **Iridescent Flapping Butterflies** — 220 animated stained-glass neon butterflies soaring above the garden, rising in a moonlit vortex, and gently framing her portrait.
 - **High-Res Flower & Butterfly Portrait** — Seamless 1200 px floral tapestry (`assets/her_floral.png`) layered with 24,000 living 3D blossoms, rose petals, sparkles, and miniature butterflies (`data/petals.bin`) via a custom 2×2 GLSL sprite atlas, synchronized radial bloom reveal, gentle breathing waves, mouse parallax, and click ripples.
 - **Optional Generative Music Box** — Toggle soft Web Audio chimes and warm ambient pad via the sound button.
